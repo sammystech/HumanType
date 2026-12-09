@@ -3,6 +3,8 @@ sys.path.insert(0, "/Users/samuelmittman/humantype-app")
 from AppKit import *; from Foundation import *
 import objc, faulthandler; faulthandler.dump_traceback_later(60, exit=True)
 import humantype as ht, humantype_ui as ui
+from Foundation import NSUserDefaults as _D
+_D.standardUserDefaults().setInteger_forKey_(ui.TERMS_VERSION, "ht_terms")  # tests start with the Terms accepted
 res = []
 def check(n, ok, info=""): res.append(ok); print(("PASS " if ok else "FAIL ") + n, info, flush=True)
 class KB:
@@ -36,16 +38,17 @@ class T(NSObject):
         c.start_(None)
         check("blocked: asks once (prompt + Settings), doesn't start", c._typing_gen is None and calls == ["prompt", "request", "settings"], str(calls))
         self.allowed = True
-        self.performSelector_withObject_afterDelay_(b"a:", None, 1.6)
+        c._install_global_tap = lambda: setattr(c, "_tap", "ok") if self.allowed else None
+        self.performSelector_withObject_afterDelay_(b"a:", None, 3.0)
     def a_(self, _):
         c = self.c
         check("switch turned on → typing starts by itself", c._typing_gen is not None)
         c.state.stop(); c._finish(False)
         # 3) pressing Start again while still blocked → the fix dialog, not a prompt loop
-        del calls[:]; self.allowed = False
+        del calls[:]; self.allowed = False; c._tap = None
         c.start_(None); c.start_(None)          # press Start twice while blocked
         check("second Start while blocked → Fix permission dialog", calls == ["prompt", "request", "settings", "help"], str(calls))
-        c._perm_wait_token += 1                 # stop the first press's waiting
+        c._guide_token = getattr(c, "_guide_token", 0) + 1; c._perm_wait_token = getattr(c, "_perm_wait_token", 0) + 1  # stop the first press's waiting
         # 4) the fix: clears HumanType's own stale entries, asks again, carries on
         del calls[:]
         c._fix_permission(start_when_ready=True)
@@ -54,8 +57,8 @@ class T(NSObject):
               resets == [["/usr/bin/tccutil", "reset", "Accessibility", str(NSBundle.mainBundle().bundleIdentifier() or "com.humantype.app")],
                          ["/usr/bin/tccutil", "reset", "PostEvent", str(NSBundle.mainBundle().bundleIdentifier() or "com.humantype.app")]], str(resets))
         check("fix asks again and opens Settings", calls[-3:] == ["prompt", "request", "settings"])
-        self.allowed = True
-        self.performSelector_withObject_afterDelay_(b"b:", None, 1.6)
+        self.allowed = True; c._tap = None
+        self.performSelector_withObject_afterDelay_(b"b:", None, 3.0)
     def b_(self, _):
         c = self.c
         check("after the fix, typing starts by itself", c._typing_gen is not None)

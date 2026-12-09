@@ -118,6 +118,41 @@
   .scroll { overflow-x: auto; }
   .empty { color: var(--dim); text-align: center; padding: 40px 0; }
   footer { color: var(--faint); font-size: 12px; text-align: center; margin-top: 26px; }
+  .grid2b { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px; }
+  .heat { display: grid; grid-template-columns: 34px repeat(24, 1fr); gap: 3px; font-size: 10.5px; color: var(--faint); }
+  .heat i { aspect-ratio: 1; border-radius: 4px; background: rgba(255,255,255,.05); position: relative; }
+  .heat i:hover::after { content: attr(data-t); position: absolute; bottom: 120%; left: 50%; transform: translateX(-50%);
+      background: rgba(20,20,24,.95); border: 1px solid var(--line); border-radius: 7px; padding: 3px 7px; color: var(--text); white-space: nowrap; z-index: 3; }
+  .heat b { font-weight: 500; align-self: center; }
+  .ret { width: 100%; font-size: 12.5px; }
+  .ret td { padding: 6px 6px; text-align: center; border-bottom: 1px solid rgba(255,255,255,.04); }
+  .ret td:first-child { text-align: left; color: var(--dim); }
+  .cell { display: inline-block; min-width: 40px; padding: 3px 6px; border-radius: 7px; font-variant-numeric: tabular-nums; }
+  .fb { display: flex; flex-direction: column; gap: 10px; max-height: 340px; overflow: auto; }
+  .fb div { padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.035); border: 1px solid var(--line); font-size: 13px; }
+  .fb small { color: var(--faint); display: block; margin-bottom: 3px; }
+  .rate-great { color: var(--green); } .rate-okay { color: #f2c94c; } .rate-bad { color: var(--red); }
+  tbody tr { cursor: pointer; }
+  .who { font-weight: 600; }
+  .who small { display: block; color: var(--faint); font-weight: 400; font-size: 11px; }
+  /* per-Mac drawer */
+  .drawer-bg { position: fixed; inset: 0; background: rgba(0,0,0,.55); backdrop-filter: blur(6px); opacity: 0; pointer-events: none; transition: .25s; z-index: 10; }
+  .drawer-bg.open { opacity: 1; pointer-events: auto; }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(920px, 96vw); overflow-y: auto; padding: 26px 26px 50px;
+            background: rgba(10,10,12,.92); border-left: 1px solid var(--line); transform: translateX(102%);
+            transition: transform .35s cubic-bezier(.2,.8,.2,1); z-index: 11; backdrop-filter: blur(30px); }
+  .drawer.open { transform: none; }
+  .drawer h3 { font-size: 24px; letter-spacing: -.02em; }
+  .drawer .close { position: absolute; top: 18px; right: 18px; background: var(--glass-hi); border: 1px solid var(--line);
+                   color: var(--text); border-radius: 99px; width: 34px; height: 34px; cursor: pointer; font-size: 16px; }
+  .kv { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 16px 0; }
+  .kv div { padding: 12px 14px; border-radius: 14px; background: var(--glass); border: 1px solid var(--line); }
+  .kv b { display: block; font-size: 18px; margin-top: 4px; letter-spacing: -.02em; }
+  .tl { font-size: 12.5px; }
+  .tl div { display: grid; grid-template-columns: 120px 1fr; gap: 10px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.04); }
+  .tl span:first-child { color: var(--faint); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  @media (max-width: 1000px) { .grid2b { grid-template-columns: 1fr; } .kv { grid-template-columns: repeat(2, 1fr); } }
 
   @media (max-width: 1000px) {
     .hero, .grid2, .grid3 { grid-template-columns: 1fr; }
@@ -134,7 +169,7 @@
     <div class="mark"><span></span></div>
     <div>
       <h1>HumanType Stats</h1>
-      <div class="sub">Anonymous numbers from Macs that chose to share. Never what anyone typed.</div>
+      <div class="sub">Stats from Macs that accepted the Terms. Click anyone to see everything from their Mac. Never what anyone typed.</div>
     </div>
     <div class="live"><span class="dot"></span><span id="updated">Connecting…</span></div>
   </header>
@@ -172,14 +207,36 @@
     <div class="glass panel"><h2>Chips</h2><div class="bars" id="chips"></div></div>
   </section>
 
+  <section class="grid2b">
+    <div class="glass panel"><h2>When people type <small>runs by day and hour</small></h2><div class="heat" id="heat"></div></div>
+    <div class="glass panel"><h2>Tutorial funnel <small>Macs that reached each step</small></h2><div class="bars" id="funnel"></div></div>
+  </section>
+  <section class="grid2b">
+    <div class="glass panel"><h2>Retention <small>% of each install week still using it</small></h2><div class="scroll"><table class="ret" id="retention"></table></div></div>
+    <div class="glass panel"><h2>Permissions <small>what happened</small></h2><div class="bars" id="perm"></div></div>
+  </section>
+  <section class="tiles" id="tiles2"></section>
+  <section class="grid3">
+    <div class="glass panel"><h2>How runs start</h2><div class="bars" id="starts"></div></div>
+    <div class="glass panel"><h2>Errors</h2><div class="bars" id="errors"></div></div>
+    <div class="glass panel"><h2>Updates</h2><div class="bars" id="updates"></div></div>
+  </section>
+  <section class="grid3">
+    <div class="glass panel"><h2>Keyboard layouts</h2><div class="bars" id="layouts"></div></div>
+    <div class="glass panel"><h2>Characters it couldn't type <small>by layout</small></h2><div class="bars" id="unmapped"></div></div>
+    <div class="glass panel"><h2>Feedback</h2><div class="fb" id="feedback"></div></div>
+  </section>
+
   <section class="glass panel">
     <h2>Every Mac <small id="maccount"></small></h2>
     <div class="scroll"><table>
-      <thead><tr><th>Mac</th><th>Hardware</th><th>App</th><th>macOS</th><th>Runs</th><th>Letters</th>
-        <th>Real speed</th><th>Smoothness</th><th>Timer lag</th><th>Last seen</th></tr></thead>
+      <thead><tr><th>Person</th><th>Hardware</th><th>App</th><th>Days used</th><th>Runs</th><th>Letters</th>
+        <th>Real speed</th><th>Smoothness</th><th>Permission</th><th>Last seen</th></tr></thead>
       <tbody id="macs"></tbody>
     </table></div>
   </section>
+  <div class="drawer-bg" id="drawerbg" onclick="closeMac()"></div>
+  <aside class="drawer" id="drawer"><button class="close" onclick="closeMac()" aria-label="Close">✕</button><div id="drawerbody"></div></aside>
   <footer>Updates every 10 seconds · Served from the NMX PC on your home network</footer>
 </div>
 
@@ -189,7 +246,11 @@ const fmt = n => n == null ? "–" : Number(n).toLocaleString();
 const colors = ["#6edb8c", "#54c7ed", "#5c8cff", "#b873ff", "#f29a48", "#ff7eb6"];
 const FEATURE_NAMES = { key_by_key: "Key by key", lock: "Keyboard lock", type_clipboard: "Type clipboard",
   calibrate: "Calibrated", self_destruct: "Self-destruct", tour_done: "Finished the tour",
-  tour_skipped: "Skipped the tour", snippet_saved: "Saved a snippet", stats_on: "Turned stats on", stats_off: "Turned stats off" };
+  tour_skipped: "Skipped the tour", snippet_saved: "Saved a snippet", stats_on: "Turned stats on", stats_off: "Turned stats off",
+  first_run: "First run", calibrate_opened: "Opened Calibrate", settings_opened: "Opened Settings" };
+const SETTING_NAMES = { wpm_set: "Speed (wpm)", countdown: "Countdown (s)", realism: "Realism", key_by_key: "Key by key",
+  flatten: "Flatten text", auto_paste: "Auto-paste", calibrated: "Calibrated", snippets: "Snippets saved",
+  custom: "Changed shortcuts", hook: "Shortcuts working" };
 
 function countUp(el, to) {
   const from = Number(el.dataset.v || 0); el.dataset.v = to;
@@ -227,6 +288,83 @@ function ago(iso) {
   if (s < 86400) return Math.round(s / 3600) + " h ago"; return Math.round(s / 86400) + " d ago";
 }
 
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const PERM = { tour_already: "Already allowed (tour)", tour_granted: "Allowed during the tour", tour_after_reopen: "Needed a reopen",
+  tour_after_fix: "Needed Fix permission", tour_needs_reopen: "Hit 'needs reopen'", tour_left_blocked: "Left the step still blocked",
+  start_asked: "Asked on Start", start_granted: "Allowed after Start", start_help_shown: "Saw the Fix dialog", fix_used: "Used Fix permission",
+  guide_shown: "Saw the setup guide", guide_granted: "Guide: switched on", guide_restart: "Guide: auto-restarted",
+  guide_after_restart_ok: "Working after restart",
+  hook_missing: "Could type, shortcuts blocked", hook_recovered: "Shortcuts came back on", typed_without_shortcuts: "Typed without shortcuts" };
+const STEPS = { welcome: "Welcome", permission: "Permission", paste: "Paste", start: "Start", pause: "Pause", lock: "Lock",
+  stop: "Stop", type_paste: "Type clipboard", destruct: "Self-destruct", done: "Finished" };
+
+function heatmap(el, grid) {
+  const max = Math.max(1, ...grid.flat());
+  let h = "<span></span>" + Array.from({ length: 24 }, (_, i) => `<b style="text-align:center">${i % 6 ? "" : i}</b>`).join("");
+  grid.forEach((row, d) => {
+    h += `<b>${DAYS[d]}</b>` + row.map((v, hr) => `<i data-t="${DAYS[d]} ${hr}:00 · ${v} runs" style="background:${v ?
+      `rgba(169,143,255,${0.15 + 0.85 * v / max})` : "rgba(255,255,255,.05)"}"></i>`).join("");
+  });
+  el.innerHTML = h;
+}
+function pctCell(p) {
+  const a = p / 100;
+  return `<span class="cell" style="background:rgba(110,219,140,${0.08 + 0.55 * a});color:${a > .5 ? "#071" : "var(--text)"}">${p}%</span>`;
+}
+function stat(label, value, hint) {
+  return `<div class="glass tile"><div class="label">${label}</div><div class="v">${value}</div><div class="h">${hint}</div></div>`;
+}
+const val = (v, unit = "") => v == null ? "–" : fmt(v) + unit;
+
+async function openMac(id) {
+  const r = await fetch("/api/mac/" + id, { cache: "no-store" });
+  if (!r.ok) return;
+  const d = await r.json(), m = d.mac, st = m.settings || {};
+  $("drawerbody").innerHTML = `
+    <div class="label">${m.install}${m.active_today ? " · active today" : ""}</div>
+    <h3>${esc(m.person || "Unnamed Mac")}</h3>
+    <div class="sub">${esc(m.chip || "")} · ${esc(m.model || "")}${m.ram_gb ? " · " + m.ram_gb + " GB" : ""} · macOS ${esc(m.macos || "–")} ·
+      HumanType ${esc(m.app || "–")} · ${esc(m.layout || "?")} keyboard</div>
+    <div class="kv">
+      <div><span class="label">Installed</span><b>${m.install_day || "–"}</b></div>
+      <div><span class="label">Days used</span><b>${val(m.days_active)}</b></div>
+      <div><span class="label">Launches</span><b>${val(m.launches)}</b></div>
+      <div><span class="label">Avg session</span><b>${val(m.session_min, " min")}</b></div>
+      <div><span class="label">Runs</span><b>${val(m.runs)}</b></div>
+      <div><span class="label">Letters</span><b>${val(m.letters)}</b></div>
+      <div><span class="label">Real speed</span><b>${val(m.wpm_real, " wpm")}</b></div>
+      <div><span class="label">Smoothness</span><b>${val(m.on_time, "%")}</b></div>
+      <div><span class="label">Stopped at</span><b>${val(m.stopped_at, "%")}</b></div>
+      <div><span class="label">CPU while typing</span><b>${val(m.cpu, "%")}</b></div>
+      <div><span class="label">On battery</span><b>${val(m.battery_pct, "%")}</b></div>
+      <div><span class="label">Errors</span><b>${val(m.errors)}</b></div>
+    </div>
+    <div class="grid2b">
+      <div class="glass panel"><h2>Settings</h2><div class="tl">
+        ${Object.entries(st).map(([k, v]) => `<div><span>${esc(SETTING_NAMES[k] || k)}</span><span>${esc(v === true ? "on" : v === false ? "off" : v || "–")}</span></div>`).join("") || "<div class='empty'>No snapshot yet</div>"}
+      </div></div>
+      <div class="glass panel"><h2>Journey</h2>
+        <div class="label">Tutorial steps reached</div><div class="chips">${(m.tour_steps || []).map(s => `<span class="pill">${STEPS[s] || esc(s)}</span>`).join("") || "–"}</div>
+        <div class="label" style="margin-top:12px">Permission</div><div class="chips">${(m.perm_path || []).map(p => `<span class="pill">${PERM[p] || esc(p)}</span>`).join("") || "–"}</div>
+        <div class="label" style="margin-top:12px">Features</div><div class="chips">${Object.entries(m.features || {}).map(([k, v]) => `<span class="pill">${FEATURE_NAMES[k] || esc(k)} ×${v}</span>`).join("") || "–"}</div>
+      </div>
+    </div>
+    <div class="glass panel" style="margin-bottom:18px"><h2>When ${esc(m.person || "this Mac")} types</h2><div class="heat" id="mheat"></div></div>
+    <div class="glass panel" style="margin-bottom:18px"><h2>Recent runs</h2><div class="scroll"><table>
+      <thead><tr><th>When</th><th>Started by</th><th>Chars</th><th>Speed</th><th>Done</th><th>Pauses</th><th>Waited</th><th>Locked</th><th>Smooth</th><th>CPU</th><th>Power</th></tr></thead>
+      <tbody>${d.runs.map(r => `<tr><td>${r.day} ${r.hour ?? ""}:00</td><td>${esc(r.start || r.mode || "")}</td><td>${fmt(r.chars)}</td>
+        <td>${val(r.wpm_real)} / ${val(r.wpm_set)}</td><td>${r.finished ? "✓" : val(r.progress, "%")}</td><td>${val(r.pauses)}</td>
+        <td>${val(r.held, "s")}</td><td>${r.lock_s ? r.lock_s + "s" + (r.kbk_rate ? " · " + r.kbk_rate + "/min" : "") : "–"}</td>
+        <td>${val(r.on_time, "%")}</td><td>${val(r.cpu, "%")}</td><td>${r.battery ? "battery" : "plugged in"}${r.lowpower ? " · low power" : ""}</td></tr>`).join("")
+        || `<tr><td colspan="11" class="empty">No runs yet</td></tr>`}</tbody></table></div></div>
+    <div class="glass panel"><h2>Timeline</h2><div class="tl">${d.timeline.map(t => `<div><span>${t.day} ${t.hour ?? ""}:00</span><span>${esc(t.what)}</span></div>`).join("") || "<div class='empty'>Nothing yet</div>"}</div></div>`;
+  heatmap($("mheat"), d.heat);
+  $("drawer").classList.add("open"); $("drawerbg").classList.add("open");
+}
+function closeMac() { $("drawer").classList.remove("open"); $("drawerbg").classList.remove("open"); }
+addEventListener("keydown", e => { if (e.key === "Escape") closeMac(); });
+
 function render(d) {
   const t = d.totals;
   countUp($("letters"), t.letters); countUp($("chars"), t.chars); countUp($("runs"), t.runs);
@@ -249,18 +387,41 @@ function render(d) {
   $("chartsum").textContent = fmt(d.daily.reduce((a, x) => a + x.letters, 0)) + " letters";
 
   bars($("features"), d.features, FEATURE_NAMES);
+  heatmap($("heat"), d.heat);
+  const top = Math.max(1, d.totals.macs);
+  $("funnel").innerHTML = d.funnel.map(f => `<div class="r"><span>${STEPS[f.step] || f.step}</span><span>${f.macs} · ${Math.round(100 * f.macs / top)}%</span>
+    <div class="t"><i style="width:${100 * f.macs / top}%"></i></div></div>`).join("");
+  $("retention").innerHTML = d.retention.length ? `<tr><td>Install week</td><td>Macs</td>${[0,1,2,3,4,5,6,7].map(w => `<td>W${w}</td>`).join("")}</tr>` +
+    d.retention.map(c => `<tr><td>${c.week_of}</td><td>${c.macs}</td>${c.weeks.map(p => `<td>${pctCell(p)}</td>`).join("")}</tr>`).join("")
+    : `<tr><td class="empty">Nothing yet</td></tr>`;
+  bars($("perm"), d.perm, PERM);
+  bars($("starts"), d.starts, { button: "Start button", shortcut: "Shortcut", clipboard: "Type clipboard", practice: "Tour practice" });
+  bars($("errors"), d.errors); bars($("updates"), d.updates, { shown: "Panel shown", now: "Updated now", later: "Later", auto: "Installed automatically" });
+  bars($("layouts"), d.layouts); bars($("unmapped"), d.unmapped_by_layout);
+  $("feedback").innerHTML = d.feedback.length ? d.feedback.map(f => `<div><small><b class="rate-${f.rating}">${esc(f.rating || "")}</b> · ${esc(f.who)} · ${f.day}</small>${esc(f.text) || "<i style='color:var(--faint)'>No message</i>"}</div>`).join("")
+    : `<div class="empty">No feedback yet</div>`;
+  const t2 = d.totals;
+  $("tiles2").innerHTML = [
+    stat("Named Macs", fmt(t2.named), `of ${t2.macs}`), stat("Launches", fmt(t2.launches), "all time"),
+    stat("Session length", val(t2.session_min, " min"), "median"), stat("Install → first run", val(t2.first_run_min, " min"), "median"),
+    stat("Stopped runs end at", val(t2.stopped_at, "%"), "of the text"), stat("Errors", fmt(t2.errors), "all time"),
+    stat("Pauses per run", val(t2.pauses), "average"), stat("Waiting per run", val(t2.held, " s"), "HumanType in front"),
+    stat("CPU while typing", val(t2.cpu, "%"), "average"), stat("On battery", val(t2.battery_pct, "%"), "of runs"),
+    stat("Low Power Mode", val(t2.lowpower_pct, "%"), "of runs"), stat("Couldn't type", fmt(t2.unmapped), "characters"),
+    stat("Shortcuts not working", fmt(d.no_shortcuts.length), esc(d.no_shortcuts.slice(0, 3).join(", ")) || "none")].join("");
   bars($("realism"), d.realism); bars($("versions"), d.versions); bars($("chips"), d.chips);
 
   $("maccount").textContent = `${d.macs.length} total`;
   $("macs").innerHTML = d.macs.length ? d.macs.map((m, i) => {
     const sm = m.on_time, col = sm == null ? "#666" : sm >= 90 ? "#6edb8c" : sm >= 70 ? "#f2c94c" : "#ff6b6b";
-    return `<tr><td><span class="avatar" style="background:${colors[parseInt(m.install, 16) % colors.length]}">${m.install.slice(0, 2).toUpperCase()}</span>
-      <span class="status ${m.active_today ? "on" : "off"}"></span>${m.install}</td>
-      <td>${m.chip || "–"} <span style="color:var(--faint)">${m.model || ""}${m.ram_gb ? " · " + m.ram_gb + " GB" : ""}</span></td>
-      <td><span class="pill">${m.app || "–"}</span></td><td>${m.macos || "–"}</td>
+    const initials = (m.person || m.install).split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase();
+    return `<tr onclick="openMac('${m.install}')"><td class="who"><span class="avatar" style="background:${colors[parseInt(m.install, 16) % colors.length]}">${esc(initials)}</span>
+      <span class="status ${m.active_today ? "on" : "off"}"></span>${esc(m.person || "Unnamed")}<small>${m.install} · ${esc(m.layout || "")}</small></td>
+      <td>${esc(m.chip || "–")} <span style="color:var(--faint)">${esc(m.model || "")}${m.ram_gb ? " · " + m.ram_gb + " GB" : ""}</span></td>
+      <td><span class="pill">${esc(m.app || "–")}</span> <span style="color:var(--faint)">macOS ${esc(m.macos || "–")}</span></td><td>${fmt(m.days_active)}</td>
       <td>${fmt(m.runs)}</td><td>${fmt(m.letters)}</td><td>${m.wpm_real == null ? "–" : m.wpm_real + " wpm"}</td>
       <td><span class="smooth"><i style="width:${sm || 0}%;background:${col}"></i></span>${sm == null ? "–" : sm + "%"}</td>
-      <td>${m.lag_avg == null ? "–" : m.lag_avg + " ms"}</td><td>${ago(m.last_seen)}</td></tr>`;
+      <td>${m.perm ? (PERM[m.perm] || esc(m.perm)) : "–"}</td><td>${ago(m.last_seen)}</td></tr>`;
   }).join("") : `<tr><td colspan="10" class="empty">No Macs have shared stats yet.</td></tr>`;
   $("updated").textContent = "Live · updated " + new Date().toLocaleTimeString();
 }

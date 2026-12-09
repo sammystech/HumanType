@@ -2,6 +2,8 @@ import sys, os
 sys.path.insert(0, "/Users/samuelmittman/humantype-app")
 from AppKit import *; from Foundation import *
 import humantype_ui as ui
+from Foundation import NSUserDefaults as _D
+_D.standardUserDefaults().setInteger_forKey_(ui.TERMS_VERSION, "ht_terms")  # tests start with the Terms accepted
 res = []
 def check(n, ok, info=""): res.append(ok); print(("PASS " if ok else "FAIL ") + n, info, flush=True)
 class T(NSObject):

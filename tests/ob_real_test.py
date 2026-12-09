@@ -3,6 +3,8 @@ sys.path.insert(0, "/Users/samuelmittman/humantype-app")
 from AppKit import *; from Foundation import *; from Quartz import *
 import objc, faulthandler; faulthandler.dump_traceback_later(60, exit=True)
 import humantype as ht, humantype_ui as ui
+from Foundation import NSUserDefaults as _D
+_D.standardUserDefaults().setInteger_forKey_(ui.TERMS_VERSION, "ht_terms")  # tests start with the Terms accepted
 CMD, ALT = kCGEventFlagMaskCommand, kCGEventFlagMaskAlternate
 res = []
 def check(n, ok, info=""): res.append(ok); print(("PASS " if ok else "FAIL ") + n, info, flush=True)
@@ -126,9 +128,7 @@ class T(NSObject):
         self.wait(b"m3:", 2.9)
     def m3_(self, _):
         c, ob = self.c, self.ob
-        check("-> Help improve (stats) step", ob.current() == "stats", ob.current())
-        ob.statsNo_(None)
-        check("No thanks → stats off, -> Done step", c._stats_choice() == "off" and ob.current() == "done", ob.current())
+        check("-> Done step (terms come first now, no stats step)", ob.current() == "done", ob.current())
         NSUserDefaults.standardUserDefaults().removeObjectForKey_("ht_stats_choice")
         ob.next_(None)
         check("tour closed, lock off", c._onboarding is None and not c._kbd_locked)

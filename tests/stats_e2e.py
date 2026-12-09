@@ -14,6 +14,8 @@ os.environ["HUMANTYPE_STATS_URL"] = "http://127.0.0.1:18792/ht/api/stats"
 from AppKit import *; from Foundation import *; from Quartz import *
 import objc, faulthandler; faulthandler.dump_traceback_later(60, exit=True)
 import humantype as ht, humantype_ui as ui
+from Foundation import NSUserDefaults as _D
+_D.standardUserDefaults().setInteger_forKey_(ui.TERMS_VERSION, "ht_terms")  # tests start with the Terms accepted
 res = []
 def check(n, ok, info=""): res.append(ok); print(("PASS " if ok else "FAIL ") + n, info, flush=True)
 d = NSUserDefaults.standardUserDefaults()
@@ -38,8 +40,10 @@ class T(NSObject):
         _cb = c._tap_callback; c._teardown_global_tap(); c._tap_callback = _cb; c._tap = "isolated"
         ui.NSApplication = FakeApp
         c._is_trusted = lambda: True; c._apply_wpm(200); c._realism_name = "Natural"
+        d.removeObjectForKey_("ht_terms"); d.removeObjectForKey_("ht_stats_queue")
         c._stat({"kind": "open"})
         check("nothing is recorded before the user says yes", not d.stringForKey_("ht_stats_queue"))
+        d.setInteger_forKey_(ui.TERMS_VERSION, "ht_terms")
         c._set_stats_choice(True)
         check("Settings switch + menu follow the choice", c._st_stats.state() == 1 and c.stats_menu_item.state() == 1)
         self.text = "Hello there, this is a stats test run. It types forty-odd characters!"

@@ -3,6 +3,8 @@ sys.path.insert(0, "/Users/samuelmittman/humantype-app")
 from AppKit import *; from Foundation import *
 import objc, faulthandler; faulthandler.dump_traceback_later(60, exit=True)
 import humantype_ui as ui
+from Foundation import NSUserDefaults as _D
+_D.standardUserDefaults().setInteger_forKey_(ui.TERMS_VERSION, "ht_terms")  # tests start with the Terms accepted
 d = NSUserDefaults.standardUserDefaults(); d.removeObjectForKey_("ht_calibration")
 class T(NSObject):
     def go_(self, _):

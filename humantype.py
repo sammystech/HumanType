@@ -195,6 +195,7 @@ class _CTypesKeyboard:
         else:
             # Char not on any physical key — Unicode fallback (works in native
             # apps; web apps depend on their event handling).
+            self.unmapped = getattr(self, "unmapped", 0) + 1
             utf16 = ch.encode('utf-16-le')
             n = len(utf16) // 2
             buf = (ctypes.c_uint16 * n).from_buffer_copy(utf16)
@@ -267,6 +268,10 @@ class Typist:
         self.word_factor = 1.0   # per-word speed multiplier (typing in bursts)
         self.variation = 0.50    # spread of key-to-key timing (fraction of base)
         self.pause_rate = 0.012  # chance of a mid-stream "thinking" hesitation per key
+        # The fixed human pauses (word hesitations, after punctuation, around typos)
+        # suit normal speeds; above 200 wpm they shrink in step so fast really is fast.
+        wpm = 60.0 / (5.0 * base) if base > 0 else 60
+        self.pause_scale = min(1.0, 200.0 / wpm)
 
     # --- low-level emission -------------------------------------------------
 
@@ -285,7 +290,7 @@ class Typist:
         for _ in range(count):
             self.kb.press(Key.backspace)
             self.kb.release(Key.backspace)
-            yield random.uniform(0.03, 0.09)
+            yield self._pause(0.03, 0.09)
 
     def _sleep(self, seconds):
         # Chunk long waits so a stop is honored quickly.
@@ -300,22 +305,25 @@ class Typist:
     def _drift(self):
         self.fatigue = min(1.30, max(0.78, self.fatigue + random.uniform(-0.06, 0.06)))
 
+    def _pause(self, lo, hi):
+        return random.uniform(lo, hi) * self.pause_scale
+
     def _char_pause(self, ch):
         self._drift()
         d = max(0.0, random.gauss(self.base, self.base * self.variation))
         d *= self.fatigue * self.word_factor * self.tempo
         # Boundary pauses (not scaled — these are cognitive, not motor).
         if ch in ".!?":
-            d += random.uniform(0.30, 0.85)
+            d += self._pause(0.30, 0.85)
         elif ch in ",;:":
-            d += random.uniform(0.12, 0.30)
+            d += self._pause(0.12, 0.30)
         elif ch == "\n":
-            d += random.uniform(0.20, 0.55)
+            d += self._pause(0.20, 0.55)
         elif ch == " ":
-            d += random.uniform(0.0, 0.08)
+            d += self._pause(0.0, 0.08)
         # Rare mid-stream "thinking" hesitation.
         if random.random() < self.pause_rate:
-            d += random.uniform(0.4, 1.4)
+            d += self._pause(0.4, 1.4)
         return d
 
     # --- typo helpers -------------------------------------------------------
@@ -342,10 +350,10 @@ class Typist:
         # Swap this char with the next, notice, fix.
         if kind == "transpose" and i + 1 < n and self._can_err(text[i + 1]):
             a, b = ch, text[i + 1]
-            self._emit(b); yield random.uniform(0.05, 0.12)
-            self._emit(a); yield random.uniform(0.18, 0.45)
-            yield from self._backspace_steps(2); yield random.uniform(0.06, 0.18)
-            self._emit(a); yield random.uniform(0.05, 0.12)
+            self._emit(b); yield self._pause(0.05, 0.12)
+            self._emit(a); yield self._pause(0.18, 0.45)
+            yield from self._backspace_steps(2); yield self._pause(0.06, 0.18)
+            self._emit(a); yield self._pause(0.05, 0.12)
             self._emit(b); yield self._char_pause(b)
             return 2
 
@@ -357,13 +365,13 @@ class Typist:
                 ahead = ahead[:ahead.index("\n")]
                 k = len(ahead)
             if k >= 1:
-                self._emit(self._neighbor(ch)); yield random.uniform(0.06, 0.14)
+                self._emit(self._neighbor(ch)); yield self._pause(0.06, 0.14)
                 for c in ahead:
-                    self._emit(c); yield random.uniform(0.06, 0.16)
-                yield random.uniform(0.25, 0.70)          # delayed realization
-                yield from self._backspace_steps(k + 1); yield random.uniform(0.08, 0.20)
+                    self._emit(c); yield self._pause(0.06, 0.16)
+                yield self._pause(0.25, 0.70)          # delayed realization
+                yield from self._backspace_steps(k + 1); yield self._pause(0.08, 0.20)
                 for c in ch + ahead:                      # confident retype
-                    self._emit(c); yield random.uniform(0.05, 0.12)
+                    self._emit(c); yield self._pause(0.05, 0.12)
                 # No extra yield here — the for loop already yielded a motor-
                 # delay after the last retype char. Adding a second yield with
                 # no keystroke between them caused a visible double-pause stutter
@@ -372,14 +380,14 @@ class Typist:
 
         # Fat-finger the same key twice, delete one.
         if kind == "double":
-            self._emit(ch); yield random.uniform(0.04, 0.10)
-            self._emit(ch); yield random.uniform(0.12, 0.30)
+            self._emit(ch); yield self._pause(0.04, 0.10)
+            self._emit(ch); yield self._pause(0.12, 0.30)
             yield from self._backspace_steps(1); yield self._char_pause(ch)
             return 1
 
         # Immediate substitution: wrong key, quick backspace, right key.
-        self._emit(self._neighbor(ch)); yield random.uniform(0.10, 0.28)
-        yield from self._backspace_steps(1); yield random.uniform(0.05, 0.16)
+        self._emit(self._neighbor(ch)); yield self._pause(0.10, 0.28)
+        yield from self._backspace_steps(1); yield self._pause(0.05, 0.16)
         self._emit(ch); yield self._char_pause(ch)
         return 1
 
@@ -408,9 +416,9 @@ class Typist:
                 self.word_factor = random.uniform(0.75, 1.35)
                 r = random.random()
                 if r < 0.05:                          # ~1 in 20 words: a real beat
-                    yield random.uniform(0.9, 1.9)    #   pause for a second-ish
+                    yield self._pause(0.9, 1.9)    #   pause for a second-ish
                 elif r < 0.15:                        # shorter pre-word hesitation
-                    yield random.uniform(0.25, 0.75)
+                    yield self._pause(0.25, 0.75)
                 new_word = False
 
             if self.mistake and self._can_err(ch) and random.random() < self.mistake:

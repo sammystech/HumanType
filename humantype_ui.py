@@ -168,6 +168,72 @@ def _version_tuple(v):
 STATS_URL = os.environ.get("HUMANTYPE_STATS_URL") or "https://nmx.net/ht/api/stats"
 
 
+# Terms of Use, accepted once on first launch (and once more by existing users
+# when the version goes up). Accepting turns on the stats below, with the Mac's
+# account name; Settings → Share stats turns them off.
+TERMS_VERSION = 1
+TERMS_SUMMARY = ("HumanType shares usage stats, including your Mac's account name, with its "
+                 "developer to improve the app. You can turn this off in Settings.")
+TERMS_TEXT = """HumanType Terms of Use and Privacy
+
+1. Using HumanType
+HumanType types text you give it on your Mac, at a human pace. You are responsible for how and where you use it, including following the rules of any school, employer, exam, website or service. Don't use it where automated typing isn't allowed.
+
+2. Age
+HumanType isn't made for children. If you're under 18, use it only with a parent's or guardian's permission. If you're under 13, don't use HumanType's online features (the stats described below): turn them off in Settings.
+
+3. No warranty
+HumanType is provided as is, without warranties of any kind. To the extent the law allows, its developer isn't liable for any damage or loss from using it, including text typed in the wrong place.
+
+4. Stats you share
+To improve the app, HumanType sends its developer statistics about how it's used and how it runs, starting when you accept these terms:
+- your Mac's account name (the name shown on its login screen), so the developer can tell who's who;
+- a random ID made only for this, never your serial number or other hardware IDs;
+- your Mac's model, chip, memory, macOS version, keyboard layout, battery and Low Power Mode state, temperature state and HumanType's CPU use;
+- when and how often you open and use HumanType, how long it stays open, and the date you installed it;
+- for each typing run: how many characters and letters were typed, how long it took, its speed, typos made and fixed, how it was started and stopped, pauses, speed changes, how long it waited or the keyboard was locked, and how closely it kept its timing;
+- which features and settings you use and change, how far you get in the tutorial, what happens when you grant permissions, update choices, and errors;
+- feedback you choose to send.
+
+HumanType never sends what you type, your clipboard, your keystrokes, or which apps, documents or websites you type into.
+
+The statistics go only to a server run by HumanType's developer. They aren't sold or shared with anyone else, and are used only to understand and improve HumanType.
+
+5. Turning it off
+Turn sharing off anytime in Settings (Share stats). Nothing more is sent after that, and your name is no longer included. To have stats already sent deleted, contact the developer through HumanType's GitHub page.
+
+6. Changes
+If these terms change, HumanType will ask you to accept the new version.
+"""
+
+def keyboard_layout():
+    try:
+        out = subprocess.run(["/usr/bin/defaults", "read", "com.apple.HIToolbox",
+                              "AppleCurrentKeyboardLayoutInputSourceID"],
+                             capture_output=True, text=True, timeout=3).stdout.strip()
+        return out.rsplit(".", 1)[-1][:24]
+    except Exception:
+        return ""
+
+
+def power_state():
+    """On battery?, Low Power Mode, thermal state (0 nominal … 3 critical)."""
+    info = {}
+    try:
+        out = subprocess.run(["/usr/bin/pmset", "-g", "batt"], capture_output=True,
+                             text=True, timeout=3).stdout
+        info["battery"] = "Battery Power" in out
+    except Exception:
+        pass
+    try:
+        pi = NSProcessInfo.processInfo()
+        info["lowpower"] = bool(pi.isLowPowerModeEnabled())
+        info["thermal"] = int(pi.thermalState())
+    except Exception:
+        pass
+    return info
+
+
 def device_info():
     """What kind of Mac this is: model, chip, RAM, cores, macOS. No serials or IDs."""
     def sysctl(name):
@@ -178,7 +244,8 @@ def device_info():
             return ""
     import platform
     info = {"app": APP_VERSION, "macos": platform.mac_ver()[0],
-            "model": sysctl("hw.model"), "chip": sysctl("machdep.cpu.brand_string")}
+            "model": sysctl("hw.model"), "chip": sysctl("machdep.cpu.brand_string"),
+            "layout": keyboard_layout()}
     try:
         info["ram_gb"] = round(int(sysctl("hw.memsize")) / 2**30)
         info["cores"] = int(sysctl("hw.ncpu"))
@@ -668,7 +735,8 @@ TABS = (
     ("Settings", "gearshape",        "settings", b"showTabSettings:"),
 )
 
-SPEED_WPM = {"Slow": 35, "Normal": 55, "Fast": 80, "Extra Fast": 120}
+SPEED_WPM = {"Slow": 35, "Normal": 55, "Fast": 80, "Extra Fast": 120, "Turbo": 300, "Max": 600}
+MAX_WPM = 600
 
 # Realism profiles: (typo_rate, speed_variation_scale, extra_pauses)
 REALISM = {
@@ -1191,6 +1259,69 @@ ONBOARD_SAMPLE = ("Hi! This is HumanType typing for you. It moves at a natural s
                   "and fixes it, just like a real person would.")
 
 
+class PermissionGuide:
+    """The 'Switch on HumanType' helper that floats beside System Settings while
+    the user flips the Accessibility switch: three steps, a live status line,
+    and the fixes. The controller does the watching (see _guide_poll)."""
+
+    def __init__(self, ctrl):
+        from AppKit import NSPanel, NSScreen, NSImageView, NSImageSymbolConfiguration
+        self.ctrl = ctrl
+        w, h = 360, 270
+        frame = NSScreen.mainScreen().visibleFrame()
+        rect = NSMakeRect(frame.origin.x + frame.size.width - w - 24, frame.origin.y + 24, w, h)
+        p = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+            rect, NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView,
+            NSBackingStoreBuffered, False)
+        p.setTitlebarAppearsTransparent_(True)
+        p.setTitleVisibility_(NSWindowTitleHidden)
+        p.setLevel_(NSFloatingWindowLevel)
+        p.setHidesOnDeactivate_(False)
+        p.setMovableByWindowBackground_(True)
+        from AppKit import NSAppearance, NSAppearanceNameDarkAqua
+        p.setAppearance_(NSAppearance.appearanceNamed_(NSAppearanceNameDarkAqua))
+        root = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, w, h))
+        root.addSubview_(aurora_view(root.bounds()))
+        p.setContentView_(root)
+        iv = NSImageView.alloc().initWithFrame_(NSMakeRect(20, h - 66, 30, 30))
+        iv.setImage_(NSImage.imageWithSystemSymbolName_accessibilityDescription_("accessibility", None))
+        iv.setSymbolConfiguration_(NSImageSymbolConfiguration.configurationWithPointSize_weight_(22, NSFontWeightMedium))
+        iv.setContentTintColor_(NSColor.whiteColor())
+        root.addSubview_(iv)
+        root.addSubview_(ctrl._label("Switch on HumanType", NSMakeRect(60, h - 58, w - 80, 22), size=16,
+                                     weight=NSFontWeightBold))
+        steps = ("1   Privacy & Security → Accessibility is open.",
+                 "2   Find HumanType and turn its switch on.\n     Not listed? Click +, then pick HumanType.",
+                 "3   That's it: HumanType notices by itself.")
+        y = h - 96
+        for t in steps:
+            lbl = NSTextField.wrappingLabelWithString_(t)
+            lbl.setFrame_(NSMakeRect(20, y - (16 if "\n" in t else 0), w - 40, 34 if "\n" in t else 18))
+            lbl.setFont_(NSFont.systemFontOfSize_(12.5))
+            lbl.setTextColor_(NSColor.secondaryLabelColor())
+            root.addSubview_(lbl)
+            y -= 40 if "\n" in t else 24
+        self.status = ctrl._label("Waiting for the switch…", NSMakeRect(20, 64, w - 40, 18), size=12.5,
+                                  weight=NSFontWeightSemibold, color=THEME_ACCENT)
+        root.addSubview_(self.status)
+        self.fix_btn = ctrl._glass_button("Fix it for me", b"guideFix:", NSMakeRect(20, 18, 120, 32), size=12)
+        self.open_btn = ctrl._glass_button("Open Settings", b"guideOpen:", NSMakeRect(146, 18, 112, 32), size=12)
+        self.no_btn = ctrl._glass_button("Not now", b"guideClose:", NSMakeRect(264, 18, 76, 32), size=12)
+        for b in (self.fix_btn, self.open_btn, self.no_btn):
+            root.addSubview_(b)
+        self.panel = p
+
+    def show(self):
+        self.panel.orderFrontRegardless()
+
+    def close(self):
+        self.panel.orderOut_(None)
+
+    def say(self, text, color=None):
+        self.status.setStringValue_(text)
+        self.status.setTextColor_(color or THEME_ACCENT)
+
+
 class Onboarding(NSObject):
     """First-run tour, drawn over the main window: paste text, then press each
     real shortcut (Start, Pause, Lock, Stop, Type clipboard) and watch a
@@ -1200,6 +1331,7 @@ class Onboarding(NSObject):
 
     # (key, SF Symbol, title, body; {start} etc. are filled with the shortcuts)
     STEPS = (
+        ("terms", "doc.text", "Terms of Use", ""),
         ("welcome", "keyboard", "Welcome to HumanType",
          "HumanType types your text for you, one key at a time, like a real person: "
          "natural speed, little pauses, even the odd typo it fixes. This quick tour "
@@ -1228,10 +1360,6 @@ class Onboarding(NSObject):
          "Need it gone fast? Hold {destruct} together for a moment: HumanType stops, "
          "wipes the text you haven't saved and quits on the spot. Try it here, it "
          "won't quit."),
-        ("stats", "chart.bar.fill", "Help improve HumanType",
-         "Share anonymous stats: how much you type with HumanType, its speed, which "
-         "features you use and how smoothly it runs on your Mac. Never what you type, your "
-         "name or anything that identifies you. Change it anytime in Settings."),
         ("done", "checkmark", "You're all set",
          "Change the speed, realism and every shortcut in Settings. You can replay "
          "this tour anytime from the HumanType menu in the menu bar."),
@@ -1329,6 +1457,8 @@ class Onboarding(NSObject):
         self._token += 1
         self._presses = 0
         key, symbol, title, body = self.STEPS[self.index]
+        if key != "terms":
+            c._stat({"kind": "tour_step", "step": key})
         for i, d in enumerate(self._dots):
             d.set_color(NSColor.whiteColor() if i == self.index
                         else NSColor.whiteColor().colorWithAlphaComponent_(0.18))
@@ -1399,19 +1529,14 @@ class Onboarding(NSObject):
             self.view.window().makeFirstResponder_(self.practice_tv)
 
         primary = {"welcome": "Start the tour", "done": "Start using HumanType",
-                   "stats": "Share anonymous stats"}.get(key, "Next")
-        btn = c._glass_button(primary, b"statsYes:" if key == "stats" else b"next:",
+                   "terms": "Accept"}.get(key, "Next")
+        btn = c._glass_button(primary, b"acceptTerms:" if key == "terms" else b"next:",
                               NSMakeRect((W - 260) / 2, 52, 260, 44), prominent=True, size=15)
         btn.setTarget_(self)
         self.stage.addSubview_(btn)
         self._primary = btn
-        if key == "stats":
-            no = NSButton.buttonWithTitle_target_action_("No thanks", self, b"statsNo:")
-            no.setBordered_(False)
-            no.setFont_(NSFont.systemFontOfSize_weight_(13, NSFontWeightMedium))
-            no.setContentTintColor_(NSColor.secondaryLabelColor())
-            no.setFrame_(NSMakeRect((W - 160) / 2, 16, 160, 28))
-            self.stage.addSubview_(no)
+        if key == "terms":
+            self._build_terms(top)
         if key == "permission":
             self._build_permission(top - 330)
         if key in self.KEY_STEPS:
@@ -1419,7 +1544,7 @@ class Onboarding(NSObject):
                             NSMakeRect(M, 24, W - 2 * M, 16), size=11, gray=True,
                             align=NSTextAlignmentCenter)
             self.stage.addSubview_(hint)
-        self.skip_btn.setHidden_(key == "done")
+        self.skip_btn.setHidden_(key in ("done", "terms"))
 
         if not reduce_motion():
             self.stage.setAlphaValue_(0.0)
@@ -1436,7 +1561,8 @@ class Onboarding(NSObject):
         c.showWindow_(None)
         c.window.contentView().addSubview_(self.view)
         keys = [k for k, *_ in self.STEPS]
-        self.index = keys.index(step) if step in keys else 0
+        accepted = NSUserDefaults.standardUserDefaults().integerForKey_("ht_terms") >= TERMS_VERSION
+        self.index = keys.index(step) if step in keys else (1 if accepted else 0)
         self._show_step()
 
     # ── Permission step ──────────────────────────────────────────────────
@@ -1491,7 +1617,15 @@ class Onboarding(NSObject):
         # to an app until it restarts, even with the switch on.
         opened = self._settings_opened_at and time.time() - self._settings_opened_at > 4
         state = "ok" if c._tap is not None else ("reopen" if trusted or opened else "off")
+        if self._perm_state is None:
+            self._perm_first = state
         if state != self._perm_state:
+            if state == "ok":
+                c._perm_event("tour_already" if self._perm_first == "ok" else
+                              "tour_after_fix" if getattr(c, "_fix_used", False) else
+                              "tour_after_reopen" if c._just_relaunched else "tour_granted")
+            elif state == "reopen":
+                c._perm_event("tour_needs_reopen")
             self._perm_state = state
             if state == "ok":
                 self._perm_detail.setStringValue_("Allowed. You're good to go.")
@@ -1521,12 +1655,13 @@ class Onboarding(NSObject):
 
     def permAction_(self, sender):
         c = self.ctrl
-        if self._perm_state == "reopen" and c._just_relaunched:
+        state = getattr(self, "_perm_state", "open")   # the poll may not have run yet
+        if state == "reopen" and c._just_relaunched:
             # Already reopened and still blocked: the switch is a stale one.
             c._fix_permission()
             self._settings_opened_at = time.time()
             c._just_relaunched = False
-        elif self._perm_state == "reopen":
+        elif state == "reopen":
             NSUserDefaults.standardUserDefaults().setObject_forKey_("permission", "ht_resume_tour")
             c._relaunch()
         else:
@@ -1543,6 +1678,8 @@ class Onboarding(NSObject):
         return self.KEY_STEPS.get(self.current(), ())
 
     def next_(self, sender):
+        if self.current() == "permission" and getattr(self, "_perm_state", "ok") != "ok":
+            self.ctrl._perm_event("tour_left_blocked")
         if self.current() == "done":
             self._close()
             return
@@ -1553,12 +1690,57 @@ class Onboarding(NSObject):
     def skip_(self, sender):
         self._close()
 
-    def statsYes_(self, sender):
-        self.ctrl._set_stats_choice(True)
-        self.next_(None)
+    @objc.python_method
+    def _build_terms(self, top):
+        """The Terms: one plain summary line, the full text in a scroll box, an
+        'I agree' tick, and Accept (only once ticked). No skipping this page."""
+        c = self.ctrl
+        cw = W - 2 * M - 40
+        summary = NSTextField.wrappingLabelWithString_(TERMS_SUMMARY)
+        summary.setFrame_(NSMakeRect((W - cw) / 2, top - 214, cw, 40))
+        summary.setFont_(NSFont.systemFontOfSize_(13.5))
+        summary.setTextColor_(NSColor.labelColor())
+        summary.setAlignment_(NSTextAlignmentCenter)
+        self.stage.addSubview_(summary)
+        card, cc = glass_panel(NSMakeRect((W - cw) / 2, 150, cw, top - 232 - 150), radius=14)
+        h = top - 232 - 150
+        scroll = NSScrollView.alloc().initWithFrame_(NSMakeRect(10, 8, cw - 20, h - 16))
+        scroll.setDrawsBackground_(False)
+        scroll.setBorderType_(0)
+        scroll.setHasVerticalScroller_(True)
+        tv = NSTextView.alloc().initWithFrame_(scroll.contentView().bounds())
+        tv.setEditable_(False)
+        tv.setDrawsBackground_(False)
+        tv.setString_(TERMS_TEXT)
+        tv.setFont_(NSFont.systemFontOfSize_(11.5))
+        tv.setTextColor_(NSColor.secondaryLabelColor())
+        tv.setTextContainerInset_((6, 8))
+        tv.setVerticallyResizable_(True)
+        scroll.setDocumentView_(tv)
+        cc.addSubview_(scroll)
+        self.stage.addSubview_(card)
+        self._terms_check = NSButton.checkboxWithTitle_target_action_(
+            "I agree to the Terms of Use, including sharing the stats above",
+            self, b"termsTicked:")
+        self._terms_check.setFrame_(NSMakeRect((W - cw) / 2, 110, cw, 24))
+        self.stage.addSubview_(self._terms_check)
+        self._primary.setEnabled_(False)
+        self.stage.addSubview_(c._label("You can turn sharing off anytime in Settings.",
+                                        NSMakeRect(M, 24, W - 2 * M, 16), size=11, gray=True,
+                                        align=NSTextAlignmentCenter))
 
-    def statsNo_(self, sender):
-        self.ctrl._set_stats_choice(False)
+    def termsTicked_(self, sender):
+        self._primary.setEnabled_(bool(sender.state()))
+
+    def acceptTerms_(self, sender):
+        if not self._terms_check.state():
+            return
+        c = self.ctrl
+        c.acceptTerms_(None)
+        if getattr(c, "_terms_only", False):    # existing user: that's all
+            c._terms_only = False
+            self._close()
+            return
         self.next_(None)
 
     @objc.python_method
@@ -1579,7 +1761,8 @@ class Onboarding(NSObject):
     @objc.python_method
     def _close(self):
         c = self.ctrl
-        c._stat({"kind": "feature", "name": "tour_done" if self.current() == "done" else "tour_skipped"})
+        if self.current() != "terms":
+            c._stat({"kind": "feature", "name": "tour_done" if self.current() == "done" else "tour_skipped"})
         if c._practice_run and c.state is not None:
             c.state.stop()
             c._finish(False)
@@ -1772,6 +1955,10 @@ class AppController(NSObject):
 
     def applicationDidFinishLaunching_(self, notification):
         # A brand-new install has no saved settings yet: that's who gets the tour.
+        d0 = NSUserDefaults.standardUserDefaults()
+        if not d0.stringForKey_("ht_first_launch"):
+            d0.setObject_forKey_(datetime.now().isoformat(timespec="seconds"), "ht_first_launch")
+        self._launched_at = time.monotonic()
         bid = NSBundle.mainBundle().bundleIdentifier()
         first_run = bool(bid) and not NSUserDefaults.standardUserDefaults() \
             .persistentDomainForName_(bid)
@@ -1791,6 +1978,30 @@ class AppController(NSObject):
         # Check for updates quietly a few seconds after launch, then periodically.
         self._schedule(b"_checkForUpdates:", 4.0)
         self._schedule(b"statsLaunch:", 8.0)
+        self._schedule(b"statusTick:", 3.0)
+        self._schedule(b"autoUpdateTick:", 60.0)
+        updated = NSUserDefaults.standardUserDefaults().stringForKey_("ht_just_updated")
+        if updated:
+            NSUserDefaults.standardUserDefaults().removeObjectForKey_("ht_just_updated")
+            self._set_status(f"Updated to HumanType {APP_VERSION}.", done=True)
+        after = NSUserDefaults.standardUserDefaults().stringForKey_("ht_after_perm")
+        if os.environ.get("HUMANTYPE_TEST"):
+            after = None                # test harnesses: no launch-time setup guide
+        elif after:
+            NSUserDefaults.standardUserDefaults().removeObjectForKey_("ht_after_perm")
+            self.performSelector_withObject_afterDelay_(b"afterPermRelaunch:", after, 1.5)
+        if not after and not os.environ.get("HUMANTYPE_TEST"):
+            self._schedule(b"launchPermCheck:", 2.5)
+
+        def retry_hook(timer):
+            if self._tap is None:
+                self._install_global_tap()
+                if self._tap is not None:
+                    self._perm_event("hook_recovered")
+                    if self._typing_gen is None:
+                        self._set_status("Shortcuts are on.", done=True)
+        from Foundation import NSTimer as _T
+        _T.scheduledTimerWithTimeInterval_repeats_block_(3.0, True, retry_hook)
         from Foundation import NSTimer
         NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
             6 * 3600, True, lambda t: self._stats_flush())
@@ -1888,9 +2099,29 @@ class AppController(NSObject):
             self._update_waiting = True
             return
         self._update_waiting = False
+        self._stat({"kind": "update", "action": "shown", "to": str(self._ready_version or "")})
         self._notch.show(self._ready_version, self)
 
+    def autoUpdateTick_(self, _):
+        """Updates install by themselves: once one is downloaded and HumanType
+        has been idle for two minutes (no run, tour or guide), install it and
+        restart. Never mid-run."""
+        try:
+            idle = time.monotonic() - getattr(self, "_last_busy", 0) > 120
+            busy = (self._typing_gen is not None or self._onboarding is not None
+                    or self._installing or (self.window.isVisible() and self.window.isKeyWindow()))
+            if self._ready_dmg and os.path.exists(self._ready_dmg) and idle and not busy:
+                self._stat({"kind": "update", "action": "auto", "to": str(self._ready_version or "")})
+                d = NSUserDefaults.standardUserDefaults()
+                d.setObject_forKey_(str(self._ready_version or ""), "ht_just_updated")
+                self._install_update(self._ready_dmg, relaunch=True)
+                return
+        except Exception:
+            pass
+        self._schedule(b"autoUpdateTick:", 60.0)
+
     def updateNow_(self, sender):
+        self._stat({"kind": "update", "action": "now", "to": str(self._ready_version or "")})
         self._notch.hide()
         if self._ready_dmg and os.path.exists(self._ready_dmg):
             self._install_update(self._ready_dmg, relaunch=True)
@@ -1898,11 +2129,14 @@ class AppController(NSObject):
     def updateLater_(self, sender):
         # Installs when HumanType quits (applicationWillTerminate_); the next
         # scheduled check shows the panel again if it's still running then.
+        self._stat({"kind": "update", "action": "later", "to": str(self._ready_version or "")})
         self._notch.hide()
         self._set_status(f"HumanType {self._ready_version} installs when you quit.")
 
     def applicationWillTerminate_(self, notification):
         self._sync_dnd_remap(force_off=True)
+        if getattr(self, "_launched_at", None) is not None:    # sent next launch
+            self._stat({"kind": "session", "seconds": round(time.monotonic() - self._launched_at)})
         if self._ready_dmg and not self._installing and not self._relaunching \
                 and os.path.exists(self._ready_dmg):
             self._install_update(self._ready_dmg, relaunch=False)
@@ -2055,7 +2289,8 @@ rm -- "$0"   # self-delete
         self.lock_menu_item.setTarget_(self)
         menu.addItem_(self.lock_menu_item)
         item("Show Tutorial", b"showTutorial:")
-        self.stats_menu_item = item("Share Anonymous Stats", b"toggleStats:")
+        item("Send Feedback…", b"sendFeedback:")
+        self.stats_menu_item = item("Share Stats", b"toggleStats:")
         self.stats_menu_item.setState_(1 if self._stats_choice() == "on" else 0)
         menu.addItem_(NSMenuItem.separatorItem())
         if LICENSING_ENABLED:
@@ -2178,6 +2413,8 @@ rm -- "$0"   # self-delete
         self._build_calibrate_page(self._tab_calibrate)
         self._tab_settings = self._page(root)
         self._build_settings_panel(self._tab_settings)
+        self._tab_status = self._page(root)
+        self._build_status_page(self._tab_status)
         self._build_tab_bar(root)
         self._show_tab("type", animate=False)
 
@@ -2221,17 +2458,25 @@ rm -- "$0"   # self-delete
                                   icon_only=True, size=14)
         root.addSubview_(gear)
         self._nav_btns["settings"] = gear
+        x -= hh + 8
+        shield = self._glass_button("Status", b"showTabStatus:", NSMakeRect(x - hh, y, hh, hh),
+                                    symbol="checkmark.shield", icon_only=True, size=14)
+        root.addSubview_(shield)
+        self._nav_btns["status"] = shield
+        self._status_dot = color_view(NSMakeRect(x - 12, y + hh - 11, 10, 10), NSColor.systemRedColor(), 5)
+        self._status_dot.setHidden_(True)
+        root.addSubview_(self._status_dot)
         x -= hh + 10
         for title, sym, key, sel in reversed([t for t in TABS if t[2] != "settings"]):
             btn = NSButton.buttonWithTitle_target_action_(title, self, sel)
             btn.setBordered_(False)
             btn.setFont_(NSFont.systemFontOfSize_weight_(13, NSFontWeightMedium))
             set_symbol(btn, sym)
-            bw = btn.fittingSize().width + 14
+            bw = btn.fittingSize().width + 6
             btn.setFrame_(NSMakeRect(x - bw, y + 4, bw, 28))
             root.addSubview_(btn)
             self._nav_btns[key] = btn
-            x -= bw + 6
+            x -= bw + 2
 
     @objc.python_method
     def _set_chip(self, text, color):
@@ -2306,7 +2551,7 @@ rm -- "$0"   # self-delete
                                   size=13, weight=NSFontWeightMedium))
         self._wpm_slider = self._add_slider(
             c, NSMakeRect(96, 62, cw - 96 - 100, 20),
-            10, 200, self._current_wpm, b"wpmSliderChanged:")
+            10, MAX_WPM, self._current_wpm, b"wpmSliderChanged:")
         self._wpm_lbl = self._label(
             f"{self._current_wpm} wpm", NSMakeRect(cw - 94, 63, 76, 18),
             size=13, weight=NSFontWeightSemibold,
@@ -2531,6 +2776,127 @@ rm -- "$0"   # self-delete
                                            "Mistakes and fixes count too.")
         self.window.makeFirstResponder_(self._calib_tv)
 
+    # ── Status page ──────────────────────────────────────────────────────
+
+    @objc.python_method
+    def _build_status_page(self, sp):
+        self._page_title(sp, "Status", "Everything HumanType needs, checked live.")
+        cw = W - 2 * M
+        self._status_rows = []
+        rh, top = 58, TOP - 80
+        n = 8
+        card, c = glass_panel(NSMakeRect(M, top - rh * n, cw, rh * n), radius=16)
+        sp.addSubview_(card)
+        from AppKit import NSImageView
+        for i in range(n):
+            y = rh * (n - 1 - i)
+            if i:
+                self._separator(c, 16, y + rh, cw - 32)
+            icon = NSImageView.alloc().initWithFrame_(NSMakeRect(16, y + 17, 24, 24))
+            title = self._label("", NSMakeRect(52, y + 30, cw - 200, 18), size=13.5, weight=NSFontWeightSemibold)
+            detail = self._label("", NSMakeRect(52, y + 11, cw - 200, 16), size=11.5, gray=True)
+            btn = self._glass_button("Fix", b"statusFix:", NSMakeRect(cw - 16 - 110, y + 13, 110, 32), size=12)
+            btn.setTag_(i)
+            for v in (icon, title, detail, btn):
+                c.addSubview_(v)
+            self._status_rows.append((icon, title, detail, btn))
+        self._status_fixes = [None] * n
+        sp.addSubview_(self._glass_button("Check again", b"statusRecheck:",
+                                          NSMakeRect(W - M - 130, top - rh * n - 48, 130, 32), size=12))
+
+    @objc.python_method
+    def _status_checks(self):
+        """(ok, title, detail, fix) for each thing HumanType depends on.
+        ok: True, False, or None for 'not needed / just information'."""
+        checks = []
+        typing = self._is_trusted()
+        checks.append((typing, "Accessibility: typing",
+                       "HumanType is allowed to type." if typing else "Not allowed yet: HumanType can't type.",
+                       "guide"))
+        if self._tap is None:
+            self._install_global_tap()
+        hook = self._tap is not None
+        checks.append((hook, "Shortcuts",
+                       "Start, Pause, Stop and Lock are caught in every app." if hook else
+                       "Not working: your shortcut keys would just type themselves.", "guide"))
+        if self.lock_binding[0] == KEY_F6:
+            ok = os.path.exists("/usr/bin/hidutil")
+            checks.append((ok, "Moon key (F6) as Lock",
+                           "Locks the keyboard while typing instead of Do Not Disturb." if ok else
+                           "This Mac can't remap the moon key.", None))
+        else:
+            checks.append((None, "Moon key (F6) as Lock", "Not used: your Lock key isn't F6.", None))
+        secure = False
+        try:
+            import ctypes
+            carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+            carbon.IsSecureEventInputEnabled.restype = ctypes.c_bool
+            secure = bool(carbon.IsSecureEventInputEnabled())
+        except Exception:
+            pass
+        checks.append((not secure, "Not blocked by a password field",
+                       "Nothing is blocking typed keys." if not secure else
+                       "A password field (or app like it) is blocking typed keys. Close it first.", None))
+        try:
+            cmap = ht._CTypesKeyboard()._char_map
+            import string
+            missing = [ch for ch in string.ascii_letters + string.digits + ".,;:'\"!?-()/@#$%&*+= " if ch not in cmap]
+        except Exception:
+            missing = []
+        layout = keyboard_layout() or "this"
+        checks.append((not missing, "Keyboard layout",
+                       f"Every common character types on the {layout} layout." if not missing else
+                       f"{layout} layout can't type: {''.join(missing[:12])} (they still try a fallback).", None))
+        terms = NSUserDefaults.standardUserDefaults().integerForKey_("ht_terms") >= TERMS_VERSION
+        checks.append((terms, "Terms accepted", "Accepted." if terms else "Not accepted yet.", "terms"))
+        if self._ready_dmg:
+            checks.append((False, "Up to date", f"HumanType {self._ready_version} is ready to install.", "update"))
+        else:
+            checks.append((True, "Up to date", f"HumanType {APP_VERSION}, checked for updates.", None))
+        on = self._stats_choice() == "on"
+        checks.append((None, "Sharing stats", "On (turn off in Settings)." if on else "Off.", None))
+        return checks
+
+    @objc.python_method
+    def _refresh_status(self):
+        checks = self._status_checks()
+        bad = False
+        for i, (icon, title, detail, btn) in enumerate(self._status_rows):
+            if i >= len(checks):
+                break
+            ok, t, d, fix = checks[i]
+            sym, col = (("checkmark.circle.fill", NSColor.systemGreenColor()) if ok is True else
+                        ("xmark.circle.fill", NSColor.systemRedColor()) if ok is False else
+                        ("minus.circle", NSColor.tertiaryLabelColor()))
+            icon.setImage_(NSImage.imageWithSystemSymbolName_accessibilityDescription_(sym, t))
+            icon.setContentTintColor_(col)
+            title.setStringValue_(t)
+            detail.setStringValue_(d)
+            btn.setHidden_(not (ok is False and fix))
+            btn.setTitle_({"update": "Install", "terms": "Review"}.get(fix, "Fix"))
+            self._status_fixes[i] = fix
+            bad = bad or ok is False
+        self._status_dot.setHidden_(not bad)
+
+    def statusRecheck_(self, sender):
+        self._refresh_status()
+
+    def statusFix_(self, sender):
+        fix = self._status_fixes[int(sender.tag())]
+        if fix == "guide":
+            self._guide_permission()
+        elif fix == "update":
+            self.updateNow_(None)
+        elif fix == "terms":
+            self._terms_only = True
+            self.showTutorial_(None)
+
+    def statusTick_(self, _):
+        try:
+            self._refresh_status()
+        finally:
+            self._schedule(b"statusTick:", 10.0)
+
     # ── Settings page ────────────────────────────────────────────────────
 
     @objc.python_method
@@ -2581,7 +2947,7 @@ rm -- "$0"   # self-delete
 
         c, h = card("Typing", 3)
         self._st_wpm_sl, self._st_wpm_lbl = slider_row(
-            c, row(h, 0), "Speed", 10, 200, self._current_wpm,
+            c, row(h, 0), "Speed", 10, MAX_WPM, self._current_wpm,
             lambda v: f"{int(v)} wpm", b"settingsWpmChanged:")
         self._st_countdown_sl, self._st_countdown_lbl = slider_row(
             c, row(h, 1), "Countdown", 2, 20, self._countdown_secs,
@@ -2620,7 +2986,7 @@ rm -- "$0"   # self-delete
             c, row(h, 5), "Self-destruct: wipe & quit (hold)", self.destruct_binding,
             b"recordDestruct:")
 
-        st.addSubview_(self._label("Share anonymous stats", NSMakeRect(W - M - 200, TOP - 58, 150, 16),
+        st.addSubview_(self._label("Share stats", NSMakeRect(W - M - 200, TOP - 58, 150, 16),
                                    size=11.5, gray=True, align=NSTextAlignmentRight))
         self._st_stats = NSSwitch.alloc().initWithFrame_(NSMakeRect(W - M - 42, TOP - 60, 42, 20))
         self._st_stats.setControlSize_(NSControlSizeSmall)
@@ -2641,13 +3007,14 @@ rm -- "$0"   # self-delete
         panels = {"type": self._tab_type,
                   "snippets": self._tab_snippets,
                   "calibrate": self._tab_calibrate,
-                  "settings": self._tab_settings}
+                  "settings": self._tab_settings,
+                  "status": self._tab_status}
         for k, p in panels.items():
             p.setHidden_(k != name)
         self._calib_listen(name == "calibrate")
         # The current page's header button is white, the others dimmed.
         for k, btn in self._nav_btns.items():
-            if k == "settings":
+            if k in ("settings", "status"):
                 btn.layer().setBackgroundColor_(
                     (_rgb(1, 1, 1, 0.16) if k == name else THEME_BUTTON).CGColor())
             else:
@@ -2662,10 +3029,16 @@ rm -- "$0"   # self-delete
         self._rebuild_snippet_list(str(self._snip_search.stringValue()))
 
     def showTabCalibrate_(self, sender):
+        self._once("calibrate_opened")
         self._show_tab("calibrate")
         self.window.makeFirstResponder_(self._calib_tv)
 
+    def showTabStatus_(self, sender):
+        self._refresh_status()
+        self._show_tab("status")
+
     def showTabSettings_(self, sender):
+        self._once("settings_opened")
         self._show_tab("settings")
 
     # ── Speed / realism controls ─────────────────────────────────────────
@@ -2674,6 +3047,8 @@ rm -- "$0"   # self-delete
     def _apply_wpm(self, wpm):
         """The one place a speed change lands: both sliders, their labels,
         the saved default and the menu-bar Speed submenu."""
+        if getattr(self, "_run_stats", None) is not None and int(wpm) != self._current_wpm:
+            self._run_stats["speed_changes"] += 1
         self._current_wpm = max(10, int(wpm))
         for sl, lbl in ((getattr(self, "_wpm_slider", None), getattr(self, "_wpm_lbl", None)),
                         (getattr(self, "_st_wpm_sl", None), getattr(self, "_st_wpm_lbl", None))):
@@ -3015,22 +3390,27 @@ rm -- "$0"   # self-delete
             self._set_status("Nothing to type — paste some text first.")
             return
 
-        if not self._can_type():
+        if not self._can_type() and not (getattr(self, "_no_hook_ok", False) and self._is_trusted()):
             self._save_draft()
-            if not self._asked_ax:
-                # First time: the normal macOS ask. Start goes ahead by itself
-                # as soon as the permission is on (no second click needed).
+            if self._is_trusted():
+                # Typing is allowed but the shortcuts aren't: say so instead of
+                # typing with Pause/Stop/Lock not working.
+                self._perm_event("hook_missing")
+                self._permission_help()
+            elif not self._asked_ax:
+                # First time: the guided setup. Start goes ahead by itself once
+                # the permission is on (no second click needed).
                 self._asked_ax = True
-                self._prompt_accessibility()
-                self._request_post_access()
-                self._open_accessibility_settings()
+                self._perm_event("start_asked")
                 self._set_status("Switch on HumanType in Accessibility. Typing starts by itself once it's on.")
-                self._wait_for_permission(start_when_ready=True)
+                self._guide_permission(start_after=True)
             else:
+                self._perm_event("start_help_shown")
                 self._permission_help()
             return
 
         self._run_typing(text, self._countdown_secs)
+        self._run_stats["start"] = "shortcut" if sender is None else "button"
         self._from_window = True
         self._set_status(f"Click your target box — typing starts in {self._countdown_secs}s…")
         # Stay on screen, above the app being typed into, so Pause and Stop are a
@@ -3051,7 +3431,7 @@ rm -- "$0"   # self-delete
         if self._strip_fmt:
             text = " ".join(text.split())
         self._run_typing(text, 0)
-        self._run_stats["mode"] = "clipboard"
+        self._run_stats["mode"] = self._run_stats["start"] = "clipboard"
         self._stat({"kind": "feature", "name": "type_clipboard"})
         self._from_window = False
         self._set_status("Typing what you pasted…")
@@ -3070,9 +3450,16 @@ rm -- "$0"   # self-delete
         # the main run loop (countdownTick: → typeStep:) — TSM requires main thread.
         self.typist = ht.Typist(
             self._kb_counter, self.state, 60.0 / (wpm * 5.0), mistake_rate)
+        import resource
+        ru = resource.getrusage(resource.RUSAGE_SELF)
         self._run_stats = {"mode": "practice" if self._practice_run else "normal",
                            "wpm_set": wpm, "realism": self._realism_name, "lags": [],
-                           "first": None, "key_by_key": False, "locked": False}
+                           "first": None, "key_by_key": False, "locked": False,
+                           "start": "practice" if self._practice_run else "button",
+                           "countdown": countdown, "pauses": 0, "speed_changes": 0,
+                           "held": 0.0, "lock_s": 0.0, "lock_at": None, "presses": 0,
+                           "cpu0": ru.ru_utime + ru.ru_stime, "t0": time.monotonic(),
+                           "unmapped0": getattr(kb or self._kb_counter.kb, "unmapped", 0)}
         cal = self._calibration() if self._realism_name == "You" else None
         if cal:                         # your measured rhythm, not a preset
             self.typist.variation = cal["variation"]
@@ -3140,10 +3527,10 @@ rm -- "$0"   # self-delete
 
     @objc.python_method
     def _can_type(self):
-        """Permission check used before typing: either macOS says yes, or the
-        shortcut tap (which needs the same permission) installs right now."""
-        if self._is_trusted():
-            return True
+        """Ready to type with working shortcuts: the shortcut hook is installed
+        (it needs the same Accessibility permission that typing does). A Mac
+        can be allowed to type while the hook is still blocked, and then
+        Pause/Stop/Lock would silently type their own keys instead."""
         if self._tap is None:
             self._install_global_tap()
         return self._tap is not None
@@ -3161,11 +3548,9 @@ rm -- "$0"   # self-delete
 
     @objc.python_method
     def _request_post_access(self):
-        try:
-            from Quartz import CGRequestPostEventAccess
-            CGRequestPostEventAccess()
-        except Exception:
-            pass
+        # Deliberately nothing: CGRequestPostEventAccess can block the app until
+        # its dialog is answered. The Accessibility prompt covers the same switch.
+        pass
 
     @objc.python_method
     def _wait_for_permission(self, start_when_ready, seconds=180):
@@ -3178,6 +3563,7 @@ rm -- "$0"   # self-delete
             if token != self._perm_wait_token:
                 return
             if self._can_type():
+                self._perm_event("start_granted")
                 self._set_status("Permission is on. You're good to go.", done=True)
                 if start_when_ready and self._typing_gen is None and self._onboarding is None:
                     self.start_(None)
@@ -3187,20 +3573,112 @@ rm -- "$0"   # self-delete
         NotchUpdatePanel._after(1.0, poll)
 
     @objc.python_method
+    def _guide_permission(self, start_after=False):
+        """Guided setup, like other Mac apps: open Accessibility, float the
+        guide beside it, watch for the switch, and restart HumanType by itself
+        if macOS needs that to apply it."""
+        if getattr(self, "_guide", None) is None:
+            self._guide = PermissionGuide(self)
+        self._guide_start_after = start_after
+        self._guide_trusted_polls = 0
+        self._guide_token = getattr(self, "_guide_token", 0) + 1
+        self._perm_event("guide_shown")
+        self._prompt_accessibility()
+        self._request_post_access()
+        self._open_accessibility_settings()
+        self._guide.say("Waiting for the switch…")
+        self._guide.show()
+        token = self._guide_token
+        NotchUpdatePanel._after(1.0, lambda: self._guide_poll(token, time.time() + 600))
+
+    @objc.python_method
+    def _guide_poll(self, token, deadline):
+        if token != getattr(self, "_guide_token", None) or self._guide is None:
+            return
+        if self._tap is None:
+            self._install_global_tap()
+        if self._tap is not None:                              # done
+            self._perm_event("guide_granted")
+            self._guide.say("✓ HumanType is allowed. You're all set.", NSColor.systemGreenColor())
+            self._set_status("Accessibility is on. Shortcuts work.", done=True)
+            NotchUpdatePanel._after(1.4, self._guide.close)
+            self._guide_token += 1
+            if self._guide_start_after and self._typing_gen is None and self._onboarding is None:
+                NotchUpdatePanel._after(0.6, lambda: self.start_(None))
+            return
+        if self._is_trusted():
+            self._guide_trusted_polls += 1
+            if self._just_relaunched:
+                # Restarted already and still blocked: the switch is a stale one.
+                self._guide.say("Still blocked: the switch is from an older copy. Click Fix it for me.",
+                                NSColor.systemOrangeColor())
+            elif self._guide_trusted_polls >= 2:
+                # Switched on, but macOS applies it only to a fresh launch.
+                self._perm_event("guide_restart")
+                self._guide.say("Switched on. Restarting HumanType…", NSColor.systemGreenColor())
+                d = NSUserDefaults.standardUserDefaults()
+                d.setObject_forKey_("start" if self._guide_start_after else "ready", "ht_after_perm")
+                NotchUpdatePanel._after(0.8, self._relaunch)
+                self._guide_token += 1
+                return
+        if time.time() < deadline:
+            NotchUpdatePanel._after(1.0, lambda: self._guide_poll(token, deadline))
+
+    def guideFix_(self, sender):
+        self._fix_permission(start_when_ready=False)
+        self._just_relaunched = False
+        self._guide.say("Old entry cleared. Turn HumanType's switch on again…")
+        self._guide.show()
+
+    def guideOpen_(self, sender):
+        self._open_accessibility_settings()
+
+    def guideClose_(self, sender):
+        self._guide_token = getattr(self, "_guide_token", 0) + 1
+        self._guide.close()
+
+    def launchPermCheck_(self, _):
+        """Accessibility off at launch (and the tour isn't handling it): guide."""
+        d = NSUserDefaults.standardUserDefaults()
+        if self._onboarding is None and d.integerForKey_("ht_terms") >= TERMS_VERSION and not self._can_type():
+            self._guide_permission()
+
+    def afterPermRelaunch_(self, what):
+        """Back from the guide's restart: confirm, and carry on with Start."""
+        if self._can_type():
+            self._perm_event("guide_after_restart_ok")
+            self._set_status("Accessibility is on. You're all set.", done=True)
+            if str(what) == "start" and str(self.text_view.string()).strip():
+                self.start_(None)
+        else:
+            self._guide_permission(start_after=str(what) == "start")
+
+    @objc.python_method
     def _permission_help(self):
         """Start was pressed again and macOS still refuses. Usually the switch
         in Settings belongs to an older copy of HumanType (macOS ties it to the
         app's signature), so it shows ON but doesn't apply. Offer the fix."""
         from AppKit import NSAlert
         a = NSAlert.alloc().init()
-        a.setMessageText_("HumanType can't type yet")
-        a.setInformativeText_(
-            "If HumanType is already switched on in Privacy & Security → Accessibility, "
-            "macOS is holding a permission from an older copy of the app.\n\n"
-            "Fix permission clears that old entry and asks again: switch HumanType on "
-            "once more and typing starts by itself.")
+        typing_ok = self._is_trusted()
+        if typing_ok:
+            a.setMessageText_("Your shortcuts aren't on yet")
+            a.setInformativeText_(
+                "HumanType can type, but macOS hasn't let it catch its shortcuts, so Pause, "
+                "Stop and Lock would just type their keys.\n\nThis usually means the "
+                "Accessibility switch belongs to an older copy of HumanType. Fix permission "
+                "clears it and asks again: switch HumanType on once more.")
+        else:
+            a.setMessageText_("HumanType can't type yet")
+            a.setInformativeText_(
+                "If HumanType is already switched on in Privacy & Security → Accessibility, "
+                "macOS is holding a permission from an older copy of the app.\n\n"
+                "Fix permission clears that old entry and asks again: switch HumanType on "
+                "once more and typing starts by itself.")
         a.addButtonWithTitle_("Fix permission")
         a.addButtonWithTitle_("Reopen HumanType")
+        if typing_ok:
+            a.addButtonWithTitle_("Type without shortcuts")
         a.addButtonWithTitle_("Cancel")
         NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
         r = a.runModal()
@@ -3208,11 +3686,17 @@ rm -- "$0"   # self-delete
             self._fix_permission(start_when_ready=True)
         elif r == 1001:
             self._relaunch()
+        elif r == 1002 and typing_ok:
+            self._no_hook_ok = True             # for this launch only
+            self._perm_event("typed_without_shortcuts")
+            self.start_(None)
 
     @objc.python_method
     def _fix_permission(self, start_when_ready=False):
         """Clear HumanType's own (stale) Accessibility entry and ask afresh, so
         the switch the user turns on belongs to this copy of the app."""
+        self._fix_used = True
+        self._perm_event("fix_used")
         bid = str(NSBundle.mainBundle().bundleIdentifier() or "com.humantype.app")
         for service in ("Accessibility", "PostEvent"):
             try:
@@ -3293,6 +3777,8 @@ rm -- "$0"   # self-delete
         def tap_callback(proxy, etype, event, refcon):
             if etype in (kCGEventTapDisabledByTimeout,
                          kCGEventTapDisabledByUserInput):
+                if etype == kCGEventTapDisabledByTimeout:
+                    self._error("shortcut_hook", "timed_out")
                 if self._tap is not None:
                     CGEventTapEnable(self._tap, True)
                 return event
@@ -3385,7 +3871,7 @@ rm -- "$0"   # self-delete
                     return None   # swallow — never reaches the focused app/site
                 # Pause / emergency-stop only act (and are only swallowed) while
                 # typing, so these keys still work normally elsewhere when idle.
-                if typing and key == self.pause_binding:
+                if typing and self._is_pause_key(key):
                     self.state.toggle_pause()
                     self.performSelector_withObject_afterDelay_inModes_(
                         b"syncPauseUI:", None, 0.0, [NSRunLoopCommonModes])
@@ -3401,7 +3887,7 @@ rm -- "$0"   # self-delete
                 if key == self.start_stop_binding or (
                         key == self.lock_binding and self._lock_live()):
                     return None
-                if typing and key in (self.pause_binding, self.stop_binding):
+                if typing and (self._is_pause_key(key) or key == self.stop_binding):
                     return None
 
             # Keyboard lock: swallow every remaining physical key — including
@@ -3438,6 +3924,8 @@ rm -- "$0"   # self-delete
         """Sync the Pause button label after a hotkey-driven pause toggle."""
         if self.state is None:
             return
+        if self.state.paused and self._run_stats is not None:
+            self._run_stats["pauses"] += 1
         self._set_pause_btn(self.state.paused)
         self._set_status("Paused." if self.state.paused else "Typing…")
         self._set_chip("Paused" if self.state.paused else "Typing",
@@ -3452,10 +3940,15 @@ rm -- "$0"   # self-delete
 
     @objc.python_method
     def _note_lock(self):
+        rs = self._run_stats
         if self._kbd_locked:
             self._stat({"kind": "feature", "name": "lock"})
-            if self._run_stats is not None:
-                self._run_stats["locked"] = True
+            if rs is not None:
+                rs["locked"] = True
+                rs["lock_at"] = time.monotonic()
+        elif rs is not None and rs["lock_at"] is not None:
+            rs["lock_s"] += time.monotonic() - rs["lock_at"]
+            rs["lock_at"] = None
 
     @objc.python_method
     def _mash_hold_on_unlock(self):
@@ -3568,6 +4061,8 @@ rm -- "$0"   # self-delete
             if not self._holding:
                 self._holding = True
                 self._set_status("Click where you want it typed…")
+            if self._run_stats is not None:
+                self._run_stats["held"] += 0.12
             self._schedule(b"typeStep:", 0.12)
             return
         if self._holding:
@@ -3580,7 +4075,8 @@ rm -- "$0"   # self-delete
         except StopIteration:
             self._finish(True)
             return
-        except Exception:
+        except Exception as exc:
+            self._error("typing", type(exc).__name__)
             self._finish(False)
             return
         self._done_steps += 1
@@ -3601,6 +4097,9 @@ rm -- "$0"   # self-delete
         # countdown second or injecting a phantom keystroke into the new run.
         self._cancel_typing_timers()
         self._typing_gen = None
+        self._last_busy = time.monotonic()
+        if not finished and not self._practice_run and not self._is_trusted() and self._tap is None:
+            self._error("run", "permission_lost")
         self._record_run(finished)
         self.typist = None
         self._target_app = None
@@ -3648,6 +4147,7 @@ rm -- "$0"   # self-delete
         self._set_status("Typing key by key…")
         if self._run_stats is not None:
             self._run_stats["key_by_key"] = True
+            self._run_stats["presses"] += 1
             if self._run_stats["first"] is None:
                 self._run_stats["first"] = time.monotonic()
         self._set_chip("Key by key", THEME_ACCENT)
@@ -3660,7 +4160,8 @@ rm -- "$0"   # self-delete
             except StopIteration:
                 self._finish(True)
                 return
-            except Exception:
+            except Exception as exc:
+                self._error("key_by_key", type(exc).__name__)
                 self._finish(False)
                 return
             self._done_steps += 1
@@ -3672,6 +4173,8 @@ rm -- "$0"   # self-delete
         if self.state is None or self._typing_gen is None:
             return
         self.state.toggle_pause()
+        if self.state.paused and self._run_stats is not None:
+            self._run_stats["pauses"] += 1
         self._set_pause_btn(self.state.paused)
         self._set_status("Paused." if self.state.paused else "Typing…")
         self._set_chip("Paused" if self.state.paused else "Typing",
@@ -3706,6 +4209,13 @@ rm -- "$0"   # self-delete
 
     def recordStop_(self, sender):
         self._record("stop", self.stop_rec)
+
+    @objc.python_method
+    def _is_pause_key(self, key):
+        """The pause shortcut. The default backtick also answers to key code 10:
+        on some non-US Mac keyboards the backtick key sends that one instead."""
+        return key == self.pause_binding or (
+            self.pause_binding == ht.DEFAULT_PAUSE_BINDING and key == (10, 0))
 
     @objc.python_method
     def _lock_live(self):
@@ -3755,12 +4265,47 @@ rm -- "$0"   # self-delete
             event["lag_avg"] = round(sum(lags) / len(lags), 2)
             event["lag_p95"] = round(lags[int(len(lags) * 0.95) - 1 if len(lags) > 1 else 0], 2)
             event["on_time"] = round(100 * sum(1 for x in lags if x <= 15) / len(lags), 1)
+        import resource
+        if rs["lock_at"] is not None:
+            rs["lock_s"] += time.monotonic() - rs["lock_at"]
+        ru = resource.getrusage(resource.RUSAGE_SELF)
+        wall = max(0.001, time.monotonic() - rs["t0"])
+        event.update({
+            "start": rs["start"], "countdown": rs["countdown"], "pauses": rs["pauses"],
+            "speed_changes": rs["speed_changes"], "held": round(rs["held"], 1),
+            "lock_s": round(rs["lock_s"], 1),
+            "progress": round(100 * min(1.0, self._done_steps / max(1, self._total_steps)), 1),
+            "cpu": round(100 * ((ru.ru_utime + ru.ru_stime) - rs["cpu0"]) / wall, 1),
+            "unmapped": max(0, getattr(kb.kb, "unmapped", 0) - rs["unmapped0"]),
+        })
+        if rs["presses"] and rs["lock_s"] > 1:
+            event["kbk_rate"] = round(rs["presses"] / (rs["lock_s"] / 60), 1)
+        event.update(power_state())
+        d = NSUserDefaults.standardUserDefaults()
+        if rs["mode"] != "practice" and not d.boolForKey_("ht_first_run_sent"):
+            d.setBool_forKey_(True, "ht_first_run_sent")
+            try:
+                first = datetime.fromisoformat(d.stringForKey_("ht_first_launch"))
+                mins = (datetime.now() - first).total_seconds() / 60
+            except Exception:
+                mins = None
+            self._stat({"kind": "feature", "name": "first_run",
+                        **({"minutes": round(mins, 1)} if mins is not None else {})})
         self._stat(event)
         self._stats_flush()
 
     @objc.python_method
     def _stats_choice(self):
-        return str(NSUserDefaults.standardUserDefaults().stringForKey_("ht_stats_choice") or "")
+        """"on" only for a yes to the current description; "" means ask (again)."""
+        d = NSUserDefaults.standardUserDefaults()
+        if d.integerForKey_("ht_terms") < TERMS_VERSION:
+            return ""                   # not accepted yet: nothing is sent
+        return "off" if d.stringForKey_("ht_stats_choice") == "off" else "on"
+
+    @objc.python_method
+    def _stats_name(self):
+        from Foundation import NSFullUserName
+        return str(NSFullUserName() or "")[:40] if self._stats_choice() == "on" else ""
 
     @objc.python_method
     def _stat(self, event):
@@ -3768,7 +4313,7 @@ rm -- "$0"   # self-delete
         if self._stats_choice() != "on":
             return
         now = datetime.now()
-        event = dict(event, day=now.date().isoformat(), hour=now.hour)
+        event = dict(event, day=now.date().isoformat(), hour=now.hour, wday=now.weekday())
         d = NSUserDefaults.standardUserDefaults()
         try:
             queue = json.loads(d.stringForKey_("ht_stats_queue") or "[]")
@@ -3780,8 +4325,8 @@ rm -- "$0"   # self-delete
             self._stats_flush()
 
     @objc.python_method
-    def _stats_flush(self):
-        if self._stats_choice() != "on" or getattr(self, "_stats_sending", False):
+    def _stats_flush(self, force=False):
+        if (self._stats_choice() != "on" and not force) or getattr(self, "_stats_sending", False):
             return
         d = NSUserDefaults.standardUserDefaults()
         try:
@@ -3797,7 +4342,9 @@ rm -- "$0"   # self-delete
             d.setObject_forKey_(install, "ht_stats_install")
         if getattr(self, "_device", None) is None:
             self._device = device_info()
-        body = json.dumps(dict(self._device, install=str(install), events=queue)).encode()
+        first = d.stringForKey_("ht_first_launch") or ""
+        body = json.dumps(dict(self._device, install=str(install), events=queue,
+                               name=self._stats_name(), install_day=first[:10])).encode()
         self._stats_sending = True
         sent = len(queue)
 
@@ -3850,6 +4397,89 @@ rm -- "$0"   # self-delete
         if getattr(self, "stats_menu_item", None) is not None:
             self.stats_menu_item.setState_(1 if on else 0)
 
+    @objc.python_method
+    def _settings_snapshot(self):
+        d = NSUserDefaults.standardUserDefaults()
+        defaults = {"start_stop": ht.DEFAULT_START_STOP_BINDING, "pause": ht.DEFAULT_PAUSE_BINDING,
+                    "stop": ht.DEFAULT_STOP_BINDING, "lock": ht.DEFAULT_LOCK_BINDING,
+                    "type_paste": ht.DEFAULT_TYPE_PASTE_BINDING, "destruct": ht.DEFAULT_DESTRUCT_BINDING}
+        custom = [k for k, b in self._bindings().items() if defaults.get(k) != b]
+        try:
+            snippets = len(json.loads(d.stringForKey_("ht_snippets") or "[]"))
+        except Exception:
+            snippets = 0
+        return {"kind": "settings", "wpm_set": self._current_wpm, "countdown": self._countdown_secs,
+                "realism": self._realism_name, "key_by_key": bool(self._mash_mode),
+                "flatten": bool(self._strip_fmt), "auto_paste": bool(self._auto_paste),
+                "calibrated": bool(self._calibration()), "snippets": snippets,
+                "hook": self._tap is not None,
+                "custom": ",".join(custom)}
+
+    @objc.python_method
+    def _once(self, name):
+        """A feature event at most once per launch (page opens and the like)."""
+        seen = getattr(self, "_once_seen", None)
+        if seen is None:
+            seen = self._once_seen = set()
+        if name not in seen:
+            seen.add(name)
+            self._stat({"kind": "feature", "name": name})
+
+    @objc.python_method
+    def _perm_event(self, outcome):
+        seen = getattr(self, "_perm_seen", None)
+        if seen is None:
+            seen = self._perm_seen = set()
+        if outcome not in seen:
+            seen.add(outcome)
+            self._stat({"kind": "perm", "outcome": outcome})
+
+    @objc.python_method
+    def _error(self, where, exc_type):
+        n = getattr(self, "_errors_sent", 0)
+        if n < 25:                                  # a broken loop can't flood the queue
+            self._errors_sent = n + 1
+            self._stat({"kind": "error", "where": where, "type": str(exc_type)[:40]})
+
+    def sendFeedback_(self, sender):
+        """Menu → Send Feedback…: a rating and a note, sent straight away."""
+        from AppKit import NSAlert
+        a = NSAlert.alloc().init()
+        a.setMessageText_("Send feedback")
+        a.setInformativeText_("How is HumanType working for you? Anything broken or missing?")
+        box = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, 320, 120))
+        seg = NSSegmentedControl.segmentedControlWithLabels_trackingMode_target_action_(
+            ["Great", "Okay", "Not good"], 0, None, None)
+        seg.setFrame_(NSMakeRect(0, 92, 320, 24))
+        seg.setSelectedSegment_(0)
+        scroll = NSScrollView.alloc().initWithFrame_(NSMakeRect(0, 0, 320, 84))
+        scroll.setBorderType_(2)
+        scroll.setHasVerticalScroller_(True)
+        tv = NSTextView.alloc().initWithFrame_(scroll.contentView().bounds())
+        tv.setFont_(NSFont.systemFontOfSize_(13))
+        tv.setRichText_(False)
+        scroll.setDocumentView_(tv)
+        box.addSubview_(seg)
+        box.addSubview_(scroll)
+        a.setAccessoryView_(box)
+        a.addButtonWithTitle_("Send")
+        a.addButtonWithTitle_("Cancel")
+        NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+        if a.runModal() != 1000:
+            return
+        rating = ["great", "okay", "bad"][int(seg.selectedSegment())]
+        event = {"kind": "feedback", "rating": rating, "text": str(tv.string())[:1000]}
+        d = NSUserDefaults.standardUserDefaults()
+        try:
+            queue = json.loads(d.stringForKey_("ht_stats_queue") or "[]")
+        except ValueError:
+            queue = []
+        now = datetime.now()
+        queue.append(dict(event, day=now.date().isoformat(), hour=now.hour, wday=now.weekday()))
+        d.setObject_forKey_(json.dumps(queue[-300:]), "ht_stats_queue")
+        self._stats_flush(force=True)           # the user asked to send this one
+        self._set_status("Thanks! Feedback sent.", done=True)
+
     def toggleStats_(self, sender):
         self._set_stats_choice(self._stats_choice() != "on")
 
@@ -3861,22 +4491,21 @@ rm -- "$0"   # self-delete
         ask once (outside the tour) if the user hasn't chosen yet."""
         d = NSUserDefaults.standardUserDefaults()
         today = datetime.now().date().isoformat()
+        self._stat({"kind": "launch"})
         if self._stats_choice() == "on" and d.stringForKey_("ht_stats_last_open") != today:
             d.setObject_forKey_(today, "ht_stats_last_open")
             self._stat({"kind": "open"})
+            self._stat(self._settings_snapshot())
         self._stats_flush()
         if not self._stats_choice() and self._onboarding is None:
-            from AppKit import NSAlert
-            a = NSAlert.alloc().init()
-            a.setMessageText_("Help improve HumanType?")
-            a.setInformativeText_(
-                "Share anonymous stats: how much you type with HumanType, its speed, which "
-                "features you use and how smoothly it runs on your Mac.\n\nNever what you type, "
-                "your name or anything that identifies you. Change it anytime in Settings.")
-            a.addButtonWithTitle_("Share stats")
-            a.addButtonWithTitle_("No thanks")
-            NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-            self._set_stats_choice(a.runModal() == 1000)
+            self._terms_only = True     # existing user: just the Terms page
+            self.showTutorial_(None)
+
+    def acceptTerms_(self, sender):
+        d = NSUserDefaults.standardUserDefaults()
+        d.setInteger_forKey_(TERMS_VERSION, "ht_terms")
+        d.removeObjectForKey_("ht_stats_choice")      # stats on, as the terms say
+        self._set_stats_choice(True)
 
     def selfDestruct_(self, sender):
         """Self-destruct: stop any run, give the keyboard back, wipe everything
