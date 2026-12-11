@@ -3411,11 +3411,25 @@ rm -- "$0"   # self-delete
 
         self._run_typing(text, self._countdown_secs)
         self._run_stats["start"] = "shortcut" if sender is None else "button"
-        self._from_window = True
         self._set_status(f"Click your target box — typing starts in {self._countdown_secs}s…")
+        if sender is None and self._onboarding is None:
+            # Started with the shortcut: run in the background. The window stays
+            # hidden (during and after the run) until the menu bar's Show HumanType.
+            self._from_window = False
+            self._hide_for_background_run()
+            return
+        self._from_window = True
         # Stay on screen, above the app being typed into, so Pause and Stop are a
         # click away. Typing only runs while another app is frontmost (typeStep:).
         self.window.setLevel_(NSFloatingWindowLevel)
+
+    @objc.python_method
+    def _hide_for_background_run(self):
+        app = NSApplication.sharedApplication()
+        if app.isActive():
+            app.hide_(None)        # hand the keyboard back to the app you were in
+        else:
+            self.window.orderOut_(None)
 
     def typePasted_(self, text):
         """Type-clipboard shortcut: the target already has focus (that's where
