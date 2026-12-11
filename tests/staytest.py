@@ -28,7 +28,7 @@ class T(NSObject):
         c._countdown_secs = 1; c._apply_wpm(200)
         ui.NSApplication = FakeApp
         c.text_view.setString_("hi there")
-        c.start_(None)
+        c.start_(c)
         check("window stays visible after Start", bool(c.window.isVisible()))
         check("window floats above other apps", c.window.level() == NSFloatingWindowLevel)
         check("pause/stop enabled", c.pause_btn.isEnabled() and c.stop_btn.isEnabled())
@@ -60,7 +60,7 @@ class T(NSObject):
         # stop button path
         FakeApp.active = False
         c.text_view.setString_("a much longer text to stop midway through it")
-        c.start_(None)
+        c.start_(c)
         self.performSelector_withObject_afterDelay_(b"e:", None, 1.5)
     def e_(self, _):
         c = self.c

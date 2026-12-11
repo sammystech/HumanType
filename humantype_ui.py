@@ -1931,6 +1931,9 @@ class AppController(NSObject):
         self._mash_mode = (True if d.objectForKey_("ht_mash_mode") is None
                            else bool(d.boolForKey_("ht_mash_mode")))
         self._strip_fmt         = bool(d.boolForKey_("ht_strip_fmt"))
+        # Type in background (on unless switched off): keys go to the app the run
+        # started in, so you can use other apps while it types.
+        self._bg_typing = d.objectForKey_("ht_bg_typing") is None or bool(d.boolForKey_("ht_bg_typing"))
         # Text progress tracking
         self._total_steps = 0
         self._done_steps  = 0
@@ -2959,7 +2962,7 @@ rm -- "$0"   # self-delete
             c, row(h, 2), "Typo rate", 0.0, 0.15, override,
             _typo_label, b"settingsTypoChanged:")
 
-        c, h = card("Behaviour", 3)
+        c, h = card("Behaviour", 4)
         self._st_auto_paste = switch_row(
             c, row(h, 0), "Auto-paste clipboard text on open",
             self._auto_paste, b"settingsAutoPasteToggled:")
@@ -2969,6 +2972,9 @@ rm -- "$0"   # self-delete
         self._st_mash = switch_row(
             c, row(h, 2), "While locked, each key press types the next letter",
             self._mash_mode, b"settingsMashToggled:")
+        self._st_bg = switch_row(
+            c, row(h, 3), "Type in background (use other apps while it types)",
+            self._bg_typing, b"settingsBgToggled:")
 
         c, h = card("Shortcuts", 6)
         self.start_stop_rec = shortcut_row(
@@ -3125,6 +3131,10 @@ rm -- "$0"   # self-delete
         self._auto_paste = bool(sender.state())
         NSUserDefaults.standardUserDefaults().setBool_forKey_(
             self._auto_paste, "ht_auto_paste")
+
+    def settingsBgToggled_(self, sender):
+        self._bg_typing = bool(sender.state())
+        NSUserDefaults.standardUserDefaults().setBool_forKey_(self._bg_typing, "ht_bg_typing")
 
     def settingsStripFmtToggled_(self, sender):
         self._strip_fmt = bool(sender.state())
@@ -4071,7 +4081,8 @@ rm -- "$0"   # self-delete
         # away, or you clicked its window): keys would land in its own text box,
         # so wait until another app has focus again.
         # (The tour's practice run writes into its own box, so it never waits.)
-        if not self._practice_run and NSApplication.sharedApplication().isActive():
+        bg_locked = bool(getattr(self._kb_counter.kb, "target_pid", None)) if getattr(self, "_kb_counter", None) else False
+        if not self._practice_run and not bg_locked and NSApplication.sharedApplication().isActive():
             if not self._holding:
                 self._holding = True
                 self._set_status("Click where you want it typed…")
@@ -4084,6 +4095,14 @@ rm -- "$0"   # self-delete
             self._set_status("Typing…")
         if self._target_app is None:
             self._target_app = NSWorkspace.sharedWorkspace().frontmostApplication()
+            # Background typing: from here on, keys go to this app only, whatever
+            # you switch to. (Not for the tour's own box.)
+            kb = self._kb_counter.kb if getattr(self, "_kb_counter", None) else None
+            if (self._bg_typing and not self._practice_run and self._target_app is not None
+                    and isinstance(kb, ht._CTypesKeyboard)):
+                kb.target_pid = int(self._target_app.processIdentifier())
+                self._set_status(f"Typing into {self._target_app.localizedName()}. "
+                                 "You can use other apps.")
         try:
             delay = next(self._typing_gen)
         except StopIteration:
@@ -4197,7 +4216,7 @@ rm -- "$0"   # self-delete
             self._onboarding.event("pause" if self.state.paused else "resume")
         # Resumed from HumanType's own window: hand focus back to the app being
         # typed into, so typing carries on there (typeStep: waits until it has it).
-        if (not self.state.paused and self._target_app is not None
+        if (not self.state.paused and self._target_app is not None and not self._bg_typing
                 and NSApplication.sharedApplication().isActive()):
             self._target_app.activateWithOptions_(0)
 

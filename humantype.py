@@ -136,6 +136,8 @@ class _CTypesKeyboard:
         cg.CGEventSetFlags.restype  = None
         cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
         cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+        cg.CGEventPostToPid.restype  = None
+        cg.CGEventPostToPid.argtypes = [ctypes.c_int32, ctypes.c_void_p]
         cls._cg = cg
         cf = ctypes.cdll.LoadLibrary(
             '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
@@ -148,6 +150,22 @@ class _CTypesKeyboard:
 
     # UCKeyTranslate modifier state value for Shift (Carbon shiftKey=0x200 >> 8).
     _SHIFT_MOD = 2
+
+    # Background typing: when set, keystrokes go straight to this app (its
+    # process id) instead of to whatever app is in front, so you can use other
+    # apps while it types. None = the normal front-app typing.
+    target_pid = None
+    # Modifier bits a background keystroke must never carry: the events start
+    # from the live system state, so a ⌘ or ⌥ you're holding in another app
+    # would otherwise ride along (⌘ + "s" would save instead of typing "s").
+    _MODS = 0x00020000 | 0x00040000 | 0x00080000 | 0x00100000 | 0x00800000
+
+    def _send(self, ev):
+        if self.target_pid:
+            self._cg.CGEventSetFlags(ev, self._cg.CGEventGetFlags(ev) & ~self._MODS)
+            self._cg.CGEventPostToPid(self.target_pid, ev)
+        else:
+            self._cg.CGEventPost(0, ev)   # 0 = kCGHIDEventTap
 
     def __init__(self):
         self._load_libs()
@@ -171,10 +189,15 @@ class _CTypesKeyboard:
         so a key posted right after it often missed it ("The" → "the", "!" → "1")."""
         ev = self._cg.CGEventCreateKeyboardEvent(None, vk, down)
         if ev:
+            if self.target_pid:
+                self._cg.CGEventSetFlags(ev, self._cg.CGEventGetFlags(ev) & ~self._MODS)
             if shift is not None:
                 flags = self._cg.CGEventGetFlags(ev) & ~kCGEventFlagMaskShift
                 self._cg.CGEventSetFlags(ev, flags | (kCGEventFlagMaskShift if shift else 0))
-            self._cg.CGEventPost(0, ev)   # 0 = kCGHIDEventTap
+            if self.target_pid:
+                self._cg.CGEventPostToPid(self.target_pid, ev)
+            else:
+                self._cg.CGEventPost(0, ev)   # 0 = kCGHIDEventTap
             self._cf.CFRelease(ev)
 
     # VK for the physical Shift key — posting key-down/up creates a
@@ -186,11 +209,11 @@ class _CTypesKeyboard:
         entry = self._char_map.get(ch)
         if entry is not None:
             vk, shift = entry
-            if shift:
+            if shift and not self.target_pid:   # background: the Shift bit alone does it
                 self._post_key(self._SHIFT_VK, True)   # shift down → system state = shift held
             self._post_key(vk, True, shift)             # char key down, Shift bit set explicitly
             self._post_key(vk, False, shift)            # char key up
-            if shift:
+            if shift and not self.target_pid:
                 self._post_key(self._SHIFT_VK, False)   # shift up → system state = no shift
         else:
             # Char not on any physical key — Unicode fallback (works in native
@@ -203,7 +226,7 @@ class _CTypesKeyboard:
                 ev = self._cg.CGEventCreateKeyboardEvent(None, 0, down)
                 if ev:
                     self._cg.CGEventKeyboardSetUnicodeString(ev, n, buf)
-                    self._cg.CGEventPost(0, ev)
+                    self._send(ev)
                     self._cf.CFRelease(ev)
 
     def press(self, key):
